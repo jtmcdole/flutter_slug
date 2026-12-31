@@ -5,6 +5,7 @@ library;
 export 'src/deformer.dart';
 export 'src/glyph_motion.dart';
 export 'src/slug_engine.dart';
+export 'src/slug_layer.dart';
 export 'src/slug_text.dart';
 export 'src/slug_text_style.dart';
 export 'src/telemetry.dart';

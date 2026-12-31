@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:slug_font/slug_font.dart';
 
+import 'deformer.dart';
 import 'slug_paint_table.dart';
 import 'slug_sprite_atlas.dart';
 
@@ -15,6 +16,7 @@ import 'slug_sprite_atlas.dart';
 final class SlugBuiltMesh {
   /// Creates a built mesh record.
   const SlugBuiltMesh({
+    required this.lod,
     required this.vectorVertices,
     required this.vectorIndices,
     required this.vectorQuadCount,
@@ -27,6 +29,7 @@ final class SlugBuiltMesh {
 
   /// Empty mesh containing zero drawable quads.
   static final SlugBuiltMesh empty = SlugBuiltMesh(
+    lod: .lod0Quad1x1,
     vectorVertices: Float32List(0),
     vectorIndices: Uint32List(0),
     vectorQuadCount: 0,
@@ -49,13 +52,16 @@ final class SlugBuiltMesh {
   /// Byte stride per sprite vertex (`32` bytes).
   static const int spriteBytesPerVertex = spriteFloatsPerVertex * 4;
 
+  /// Subdivision level of detail used to construct this mesh.
+  final SlugMeshLod lod;
+
   /// Packed interleaved vertices for `slug_text.vert`.
   final Float32List vectorVertices;
 
   /// Packed 32-bit triangle indices for `slug_text.vert`.
   final Uint32List vectorIndices;
 
-  /// Number of vector glyph/layer `LOD0` quads emitted.
+  /// Number of vector glyph/layer quads emitted.
   final int vectorQuadCount;
 
   /// Packed interleaved vertices for `emoji_sprite.vert`.
@@ -64,7 +70,7 @@ final class SlugBuiltMesh {
   /// Packed 32-bit triangle indices for `emoji_sprite.vert`.
   final Uint32List spriteIndices;
 
-  /// Number of sprite `LOD0` quads emitted.
+  /// Number of sprite quads emitted.
   final int spriteQuadCount;
 
   /// Number of visible layout glyphs represented by this mesh.
@@ -75,6 +81,12 @@ final class SlugBuiltMesh {
   /// If [SlugSpriteAtlas.height] grows later, meshes containing sprites must
   /// rebuild so their normalized `v` coordinates match the resized atlas.
   final int spriteAtlasHeightSnapshot;
+
+  /// Total vector vertex count.
+  int get vectorVertexCount => vectorVertices.length ~/ vectorFloatsPerVertex;
+
+  /// Total sprite vertex count.
+  int get spriteVertexCount => spriteVertices.length ~/ spriteFloatsPerVertex;
 
   /// Total vector triangle count (`vectorIndices.length ~/ 3`).
   int get vectorTriangleCount => vectorIndices.length ~/ 3;
@@ -94,7 +106,7 @@ final class SlugBuiltMesh {
 
 final class _Float32ListBuilder {
   _Float32ListBuilder([int initialCapacity = 1024])
-    : _buf = Float32List(initialCapacity);
+    : _buf = Float32List(initialCapacity < 64 ? 64 : initialCapacity);
 
   Float32List _buf;
   int _len = 0;
@@ -202,13 +214,13 @@ final class _Float32ListBuilder {
 
 final class _Uint32ListBuilder {
   _Uint32ListBuilder([int initialCapacity = 256])
-    : _buf = Uint32List(initialCapacity);
+    : _buf = Uint32List(initialCapacity < 64 ? 64 : initialCapacity);
 
   Uint32List _buf;
   int _len = 0;
 
-  void addQuad(int baseVertex) {
-    final needed = _len + 6;
+  void addGrid(int baseVertex, int cols, int rows) {
+    final needed = _len + cols * rows * 6;
     if (needed > _buf.length) {
       var cap = _buf.length * 2;
       while (cap < needed) {
@@ -218,14 +230,25 @@ final class _Uint32ListBuilder {
       next.setRange(0, _len, _buf);
       _buf = next;
     }
-    final i = _len;
-    _buf[i + 0] = baseVertex;
-    _buf[i + 1] = baseVertex + 2;
-    _buf[i + 2] = baseVertex + 1;
-    _buf[i + 3] = baseVertex + 1;
-    _buf[i + 4] = baseVertex + 2;
-    _buf[i + 5] = baseVertex + 3;
-    _len = i + 6;
+    var i = _len;
+    final stride = cols + 1;
+    for (var r = 0; r < rows; r++) {
+      final rowStart = baseVertex + r * stride;
+      final nextRowStart = rowStart + stride;
+      for (var c = 0; c < cols; c++) {
+        final tl = rowStart + c;
+        final tr = tl + 1;
+        final bl = nextRowStart + c;
+        final br = bl + 1;
+        _buf[i++] = tl;
+        _buf[i++] = bl;
+        _buf[i++] = tr;
+        _buf[i++] = tr;
+        _buf[i++] = bl;
+        _buf[i++] = br;
+      }
+    }
+    _len = i;
   }
 
   Uint32List toUint32List() => Uint32List.sublistView(_buf, 0, _len);
@@ -241,11 +264,52 @@ final class _FlattenedColrV1Leaf {
   final double groupOpacity;
 }
 
-/// Builds `LOD0` (`1x1` quad) Slug vector and emoji sprite vertex/index buffers
-/// directly from a [SlugParagraphLayout].
+/// Builds `LOD0` (`1x1`), `LOD1` (`4x1` strip), and `LOD1` (`4x2` grid) Slug
+/// vector and emoji sprite vertex/index buffers directly from a
+/// [SlugParagraphLayout], as well as subdivided unit-UV backing sheet grids.
 abstract final class SlugMeshBuilder {
-  /// Builds packed GPU buffers for [layout] using [atlas], [paintTable], and
-  /// [spriteAtlas].
+  /// Builds a subdivided unit-UV sheet mesh (`[0..1] x [0..1]`) for
+  /// `sheet_surface.vert`.
+  static (Float32List vertices, Uint16List indices) buildSheetGrid(
+    int cols,
+    int rows,
+  ) {
+    assert(cols >= 1 && rows >= 1, 'Sheet grid dimensions must be >= 1.');
+    final vertCount = (cols + 1) * (rows + 1);
+    final vertices = Float32List(vertCount * 2);
+    var v = 0;
+    for (var r = 0; r <= rows; r++) {
+      final tv = r / rows;
+      for (var c = 0; c <= cols; c++) {
+        final tu = c / cols;
+        vertices[v++] = tu;
+        vertices[v++] = tv;
+      }
+    }
+
+    final indices = Uint16List(cols * rows * 6);
+    var i = 0;
+    final stride = cols + 1;
+    for (var r = 0; r < rows; r++) {
+      final rowStart = r * stride;
+      final nextRowStart = rowStart + stride;
+      for (var c = 0; c < cols; c++) {
+        final tl = rowStart + c;
+        final tr = tl + 1;
+        final bl = nextRowStart + c;
+        final br = bl + 1;
+        indices[i++] = tl;
+        indices[i++] = bl;
+        indices[i++] = tr;
+        indices[i++] = tr;
+        indices[i++] = bl;
+        indices[i++] = br;
+      }
+    }
+    return (vertices, indices);
+  }
+
+  /// Convenience entrypoint building `LOD0` (`1x1` quad) GPU buffers.
   static SlugBuiltMesh buildLod0({
     required SlugParagraphLayout layout,
     required SlugAtlas atlas,
@@ -255,20 +319,77 @@ abstract final class SlugMeshBuilder {
     required int colorPaletteIndex,
     ui.Offset contentOffset = ui.Offset.zero,
     Map<(SlugGlyphKey, int), SlugColorGlyph?>? colorGlyphCache,
+  }) => build(
+    lod: .lod0Quad1x1,
+    layout: layout,
+    atlas: atlas,
+    paintTable: paintTable,
+    spriteAtlas: spriteAtlas,
+    inkColor: inkColor,
+    colorPaletteIndex: colorPaletteIndex,
+    contentOffset: contentOffset,
+    colorGlyphCache: colorGlyphCache,
+  );
+
+  /// Builds packed GPU buffers at subdivision [lod] for [layout] using
+  /// [atlas], [paintTable], and [spriteAtlas].
+  ///
+  /// Interior subdivision seam vertices always carry `0.0` dilation along the
+  /// interior axis (`a_dilateDir.x == 0.0` on `1..columns-1`, and
+  /// `a_dilateDir.y == 0.0` on `1..rows-1`) so adjacent sub-quads stay
+  /// seam-continuous without distorting `v_emCoord` interpolation.
+  ///
+  /// When [mirrorAxisX] is non-null, local X coordinates mirror around
+  /// `mirrorAxisX * 0.5` (`x' = mirrorAxisX - x`) and `a_emBasis` /
+  /// `a_paintMeta.w` adjust signs so verso text on overturned cylinder folds
+  /// reads left-to-right naturally.
+  static SlugBuiltMesh build({
+    required SlugMeshLod lod,
+    required SlugParagraphLayout layout,
+    required SlugAtlas atlas,
+    required SlugPaintTable paintTable,
+    required SlugSpriteAtlas spriteAtlas,
+    required ui.Color inkColor,
+    required int colorPaletteIndex,
+    ui.Offset contentOffset = ui.Offset.zero,
+    double? mirrorAxisX,
+    Map<(SlugGlyphKey, int), SlugColorGlyph?>? colorGlyphCache,
   }) {
     if (layout.glyphs.isEmpty) {
-      return SlugBuiltMesh.empty;
+      return SlugBuiltMesh(
+        lod: lod,
+        vectorVertices: Float32List(0),
+        vectorIndices: Uint32List(0),
+        vectorQuadCount: 0,
+        spriteVertices: Float32List(0),
+        spriteIndices: Uint32List(0),
+        spriteQuadCount: 0,
+        glyphCount: 0,
+        spriteAtlasHeightSnapshot: spriteAtlas.height,
+      );
     }
+
+    final cols = lod.columns;
+    final rows = lod.rows;
+    final vertsPerQuad = lod.vertexCount;
+    final indicesPerQuad = lod.triangleCount * 3;
+    final invCols = 1.0 / cols;
+    final invRows = 1.0 / rows;
+    final mirrored = mirrorAxisX != null;
+    final mirrorSignX = mirrored ? -1.0 : 1.0;
 
     final fontSize = layout.fontSize;
     final invFontSize = 1.0 / fontSize;
+    final signedInvFontSize = mirrorSignX * invFontSize;
     final inkR = inkColor.r;
     final inkG = inkColor.g;
     final inkB = inkColor.b;
     final inkA = inkColor.a;
 
-    final vecVerts = _Float32ListBuilder(layout.glyphs.length * 4 * 28);
-    final vecIdx = _Uint32ListBuilder(layout.glyphs.length * 6);
+    final vecVerts = _Float32ListBuilder(
+      layout.glyphs.length * vertsPerQuad * SlugBuiltMesh.vectorFloatsPerVertex,
+    );
+    final vecIdx = _Uint32ListBuilder(layout.glyphs.length * indicesPerQuad);
     var vecQuads = 0;
     var vecBaseVert = 0;
 
@@ -302,10 +423,12 @@ abstract final class SlugMeshBuilder {
       final maxX = entry.maxX;
       final minY = entry.minY;
       final maxY = entry.maxY;
+      final spanX = maxX - minX;
+      final spanY = minY - maxY;
 
-      final uLocalX = clipTransform.xx * fontSize;
+      final uLocalX = mirrorSignX * clipTransform.xx * fontSize;
       final uLocalY = -clipTransform.yx * fontSize;
-      final vLocalX = clipTransform.xy * fontSize;
+      final vLocalX = mirrorSignX * clipTransform.xy * fontSize;
       final vLocalY = -clipTransform.yy * fontSize;
 
       final bScaleX = entry.bandScaleX;
@@ -316,55 +439,60 @@ abstract final class SlugMeshBuilder {
       final bOrigY = entry.bandOriginY.toDouble();
       final bCount = entry.bandCount.toDouble();
 
-      void emitCorner(
-        double emX,
-        double emY,
-        double dilateX,
-        double dilateY,
-      ) {
-        final (emojiX, emojiY) = clipTransform.transformPoint(emX, emY);
-        final localX = originX + emojiX * fontSize;
-        final localY = originY - emojiY * fontSize;
-        vecVerts.add28(
-          localX,
-          localY,
-          emX,
-          emY,
-          dilateX,
-          dilateY,
-          uLocalX,
-          uLocalY,
-          vLocalX,
-          vLocalY,
-          bScaleX,
-          bScaleY,
-          bOffX,
-          bOffY,
-          bOrigX,
-          bOrigY,
-          bCount,
-          opticalBoostEligible,
-          r,
-          g,
-          b,
-          a,
-          emojiX,
-          emojiY,
-          paintKind,
-          descOffset,
-          extendMode,
-          invFontSize,
-        );
+      // Emit (rows + 1) x (cols + 1) shared grid vertices.
+      // CRITICAL Dilation Seam Rule:
+      //   dilateX == -1 ONLY at col == 0, +1 ONLY at col == cols, 0 interior.
+      //   dilateY == +1 ONLY at row == 0, -1 ONLY at row == rows, 0 interior.
+      for (var row = 0; row <= rows; row++) {
+        final tv = row * invRows;
+        final emY = maxY + spanY * tv;
+        final dilateY = row == 0 ? 1.0 : (row == rows ? -1.0 : 0.0);
+
+        for (var col = 0; col <= cols; col++) {
+          final tu = col * invCols;
+          final emX = minX + spanX * tu;
+          final dilateX = col == 0 ? -1.0 : (col == cols ? 1.0 : 0.0);
+
+          final (emojiX, emojiY) = clipTransform.transformPoint(emX, emY);
+          final rawLocalX = originX + emojiX * fontSize;
+          final localX = mirrored ? (mirrorAxisX - rawLocalX) : rawLocalX;
+          final localY = originY - emojiY * fontSize;
+
+          vecVerts.add28(
+            localX,
+            localY,
+            emX,
+            emY,
+            dilateX,
+            dilateY,
+            uLocalX,
+            uLocalY,
+            vLocalX,
+            vLocalY,
+            bScaleX,
+            bScaleY,
+            bOffX,
+            bOffY,
+            bOrigX,
+            bOrigY,
+            bCount,
+            opticalBoostEligible,
+            r,
+            g,
+            b,
+            a,
+            emojiX,
+            emojiY,
+            paintKind,
+            descOffset,
+            extendMode,
+            signedInvFontSize,
+          );
+        }
       }
 
-      // Order: TL (0), TR (1), BL (2), BR (3) -> indices (0,2,1), (1,2,3).
-      emitCorner(minX, maxY, -1.0, 1.0);
-      emitCorner(maxX, maxY, 1.0, 1.0);
-      emitCorner(minX, minY, -1.0, -1.0);
-      emitCorner(maxX, minY, 1.0, -1.0);
-
-      vecIdx.addQuad(vecBaseVert);
-      vecBaseVert += 4;
+      vecIdx.addGrid(vecBaseVert, cols, rows);
+      vecBaseVert += vertsPerQuad;
       vecQuads++;
     }
 
@@ -616,13 +744,19 @@ abstract final class SlugMeshBuilder {
       }
     }
 
-    // Emit sprite vertices AFTER all sprites in this layout have registered,
-    // so normalized v coordinates reflect the final spriteAtlas.height!
+    // Emit subdivided sprite vertices AFTER all sprites in this layout have
+    // registered, so normalized v coordinates reflect the final spriteAtlas.height.
     final spriteAtlasHeight = spriteAtlas.height;
     final invAtlasW = 1.0 / spriteAtlas.width;
     final invAtlasH = 1.0 / spriteAtlasHeight;
-    final spriteVerts = _Float32ListBuilder(pendingSprites.length * 4 * 8);
-    final spriteIdx = _Uint32ListBuilder(pendingSprites.length * 6);
+    final spriteVerts = _Float32ListBuilder(
+      pendingSprites.length *
+          vertsPerQuad *
+          SlugBuiltMesh.spriteFloatsPerVertex,
+    );
+    final spriteIdx = _Uint32ListBuilder(
+      pendingSprites.length * indicesPerQuad,
+    );
     var spriteBaseVert = 0;
 
     for (final s in pendingSprites) {
@@ -631,17 +765,25 @@ abstract final class SlugMeshBuilder {
       final u1 = (s.region.x + s.region.width) * invAtlasW;
       final v1 = (s.region.y + s.region.height) * invAtlasH;
 
-      // TL (0), TR (1), BL (2), BR (3)
-      spriteVerts.add8(s.leftX, s.topY, u0, v0, 1.0, 1.0, 1.0, 1.0);
-      spriteVerts.add8(s.rightX, s.topY, u1, v0, 1.0, 1.0, 1.0, 1.0);
-      spriteVerts.add8(s.leftX, s.bottomY, u0, v1, 1.0, 1.0, 1.0, 1.0);
-      spriteVerts.add8(s.rightX, s.bottomY, u1, v1, 1.0, 1.0, 1.0, 1.0);
+      for (var row = 0; row <= rows; row++) {
+        final ty = row * invRows;
+        final localY = s.topY + (s.bottomY - s.topY) * ty;
+        final tv = v0 + (v1 - v0) * ty;
+        for (var col = 0; col <= cols; col++) {
+          final tx = col * invCols;
+          final rawLocalX = s.leftX + (s.rightX - s.leftX) * tx;
+          final localX = mirrored ? (mirrorAxisX - rawLocalX) : rawLocalX;
+          final tu = u0 + (u1 - u0) * tx;
+          spriteVerts.add8(localX, localY, tu, tv, 1.0, 1.0, 1.0, 1.0);
+        }
+      }
 
-      spriteIdx.addQuad(spriteBaseVert);
-      spriteBaseVert += 4;
+      spriteIdx.addGrid(spriteBaseVert, cols, rows);
+      spriteBaseVert += vertsPerQuad;
     }
 
     return SlugBuiltMesh(
+      lod: lod,
       vectorVertices: vecVerts.toFloat32List(),
       vectorIndices: vecIdx.toUint32List(),
       vectorQuadCount: vecQuads,

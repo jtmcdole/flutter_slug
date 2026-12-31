@@ -13,26 +13,31 @@ const Map<String, String> kSlugWebFallbackShaderSources = {
   'slug_text.frag': _slugTextFrag,
   'emoji_sprite.vert': _emojiSpriteVert,
   'emoji_sprite.frag': _emojiSpriteFrag,
+  'sheet_surface.vert': _sheetSurfaceVert,
+  'sheet_surface.frag': _sheetSurfaceFrag,
 };
 
 const String _surfaceMathGlsl = r'''
 // Shared surface deformation and analytic screen-space Jacobian math for
-// flutter_slug vertex shaders (slug_text.vert and emoji_sprite.vert).
+// flutter_slug vertex shaders (slug_text.vert, emoji_sprite.vert,
+// sheet_surface.vert).
 //
 // Deformer kind dispatch (u_vert.u_deformerHeader.x):
-//   0.0 = SlugFlatDeformer        (LOD0 1x1 quad)
-//   1.0 = SlugPlanar3DDeformer    (LOD0 1x1 quad, projective Matrix4 homography)
-//   2.0 = SlugCylinderFoldDeformer (reserved for Step 3)
-//   3.0 = SlugCurvedSurfaceDeformer (reserved for Step 3)
-//   4.0 = SlugWaveRibbonDeformer   (reserved for Step 3)
+//   0.0 = SlugFlatDeformer          (LOD0 1x1 quad)
+//   1.0 = SlugPlanar3DDeformer      (LOD0 1x1 quad, projective Matrix4 homography)
+//   2.0 = SlugCylinderFoldDeformer  (LOD1 4x1 strip, cylindrical fold + flap)
+//   3.0 = SlugCurvedSurfaceDeformer (LOD1 4x1 strip, concave/convex XR panel)
+//   4.0 = SlugWaveRibbonDeformer    (LOD1 4x2 grid, traveling sinusoidal ribbon)
 
 const float PI = 3.14159265358979323846;
 
 uniform VertUniforms {
-  mat4 u_planarTransform; // 4x4 projective transform in logical-pixel space
-  vec4 u_viewportAndFb;   // (logicalW, logicalH, physW, physH)
-  vec4 u_deformerHeader;  // (kind, specularIntensity, reserved0, reserved1)
-  vec4 u_deformerParams;  // Step 3 deformer parameters (radius/angle/progress/wave)
+  mat4 u_planarTransform; // bytes   0..63: 4x4 projective transform (kind == 1)
+  vec4 u_viewportAndFb;   // bytes  64..79: (logicalW, logicalH, physW, physH)
+  vec4 u_deformerHeader;  // bytes  80..95: (kind, auxFlag, waveZMult, camDist)
+  vec4 u_deformerParams;  // bytes  96..111: deformer-specific parameters
+  vec4 u_deformerExtra;   // bytes 112..127: fold (originX, originY, dirX, dirY)
+  vec4 u_sheetRect;       // bytes 128..143: (rectX, rectY, rectW, rectH)
 } u_vert;
 
 struct SurfaceEval {
@@ -40,6 +45,7 @@ struct SurfaceEval {
   vec3 normal;
   vec2 dPixDx; // Physical screen-pixel derivative w.r.t. localPos.x
   vec2 dPixDy; // Physical screen-pixel derivative w.r.t. localPos.y
+  float curlS; // Signed distance along fold axis (0.0 for non-cylinder)
 };
 
 // Projects a homogeneous logical-pixel point into clip space while preserving
@@ -53,6 +59,46 @@ vec4 projectHomogeneousLogical(vec4 h) {
   return vec4(clipX, clipY, ndcZ * w, w);
 }
 
+// Projects a 3D logical-space point pos3 (origin top-left, Y-down, +Z toward
+// viewer) through a centered perspective camera at distance camDist, together
+// with the exact quotient-rule physical screen-pixel Jacobian.
+SurfaceEval projectSurfacePos3WithJacobian(
+  vec3 pos3,
+  vec3 dPosX,
+  vec3 dPosY,
+  vec3 normal,
+  float curlS,
+  vec2 viewport,
+  vec2 dpr,
+  float camDist
+) {
+  vec2 center = viewport * 0.5;
+  vec2 relXY = pos3.xy - center;
+  float d = max(camDist, 200.0);
+  float rawW = (d - pos3.z) / d;
+  float w = max(rawW, 0.15);
+  float invW = 1.0 / w;
+  float zPerspFactor = (rawW > 0.15) ? (invW / d) : 0.0;
+
+  vec2 ndcXY = vec2(
+    relXY.x / (0.5 * viewport.x),
+    -relXY.y / (0.5 * viewport.y)
+  );
+  float ndcZ = clamp(0.5 - pos3.z * 0.0004, 0.01, 0.99);
+
+  vec2 scaleXY = dpr * invW;
+  vec2 dPixDx = scaleXY * (dPosX.xy + relXY * (dPosX.z * zPerspFactor));
+  vec2 dPixDy = scaleXY * (dPosY.xy + relXY * (dPosY.z * zPerspFactor));
+
+  SurfaceEval outEval;
+  outEval.clipPos = vec4(ndcXY, ndcZ * w, w);
+  outEval.normal = normal;
+  outEval.dPixDx = dPixDx;
+  outEval.dPixDy = dPixDy;
+  outEval.curlS = curlS;
+  return outEval;
+}
+
 // Evaluates surface position, normal, and closed-form screen-pixel Jacobian
 // for a 2D logical-pixel point localPos (origin top-left, Y-down).
 SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
@@ -60,6 +106,7 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
   vec2 fbSize = max(u_vert.u_viewportAndFb.zw, vec2(1.0));
   vec2 dpr = fbSize / viewport;
   float kind = u_vert.u_deformerHeader.x;
+  float camDist = u_vert.u_deformerHeader.w;
 
   SurfaceEval result;
   if (kind < 0.5) {
@@ -69,6 +116,7 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
     result.normal = vec3(0.0, 0.0, 1.0);
     result.dPixDx = vec2(dpr.x, 0.0);
     result.dPixDy = vec2(0.0, dpr.y);
+    result.curlS = 0.0;
   } else if (kind < 1.5) {
     // SlugPlanar3DDeformer: exact projective homography + analytic quotient-rule
     // screen-pixel Jacobian for 0.75px outward dilation at grazing angles.
@@ -91,19 +139,151 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
     result.normal = (nLen > 1e-6) ? (rawNormal / nLen) : vec3(0.0, 0.0, 1.0);
     result.dPixDx = dLogDx * dpr;
     result.dPixDy = dLogDy * dpr;
+    result.curlS = 0.0;
+  } else if (kind < 2.5) {
+    // SlugCylinderFoldDeformer: piecewise C1 cylindrical roll + overturned flap.
+    float R = max(u_vert.u_deformerParams.x, 1.0);
+    float curlActive = u_vert.u_deformerParams.y;
+    vec2 foldOrigin = u_vert.u_deformerExtra.xy;
+    vec2 foldDir = u_vert.u_deformerExtra.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float piR = PI * R;
+
+    vec3 pos3;
+    vec3 normal;
+    vec3 dPosX;
+    vec3 dPosY;
+    if (curlActive < 0.5 || s <= 0.0) {
+      pos3 = vec3(localPos, 0.0);
+      normal = vec3(0.0, 0.0, 1.0);
+      dPosX = vec3(1.0, 0.0, 0.0);
+      dPosY = vec3(0.0, 1.0, 0.0);
+    } else if (s < piR) {
+      float theta = s / R;
+      float sinT = sin(theta);
+      float cosT = cos(theta);
+      vec2 xy = localPos + (R * sinT - s) * foldDir;
+      float z = R * (1.0 - cosT);
+      pos3 = vec3(xy, z);
+      normal = vec3(-sinT * foldDir, cosT);
+      float cMinus1 = cosT - 1.0;
+      dPosX = vec3(vec2(1.0, 0.0) + (cMinus1 * foldDir.x) * foldDir, sinT * foldDir.x);
+      dPosY = vec3(vec2(0.0, 1.0) + (cMinus1 * foldDir.y) * foldDir, sinT * foldDir.y);
+    } else {
+      vec2 xy = localPos - (2.0 * s - piR) * foldDir;
+      pos3 = vec3(xy, 2.0 * R);
+      normal = vec3(0.0, 0.0, -1.0);
+      dPosX = vec3(vec2(1.0, 0.0) - (2.0 * foldDir.x) * foldDir, 0.0);
+      dPosY = vec3(vec2(0.0, 1.0) - (2.0 * foldDir.y) * foldDir, 0.0);
+    }
+
+    result = projectSurfacePos3WithJacobian(
+      pos3,
+      dPosX,
+      dPosY,
+      normal,
+      s,
+      viewport,
+      dpr,
+      camDist
+    );
+  } else if (kind < 3.5) {
+    // SlugCurvedSurfaceDeformer: concave/convex cylindrical or toroidal XR panel.
+    float arcX = u_vert.u_deformerParams.y;
+    float vertCurv = u_vert.u_deformerParams.z;
+    float depthOff = u_vert.u_deformerParams.w;
+    vec2 rectSpan = max(u_vert.u_sheetRect.zw, vec2(1.0));
+    vec2 rectCenter = u_vert.u_sheetRect.xy + rectSpan * 0.5;
+    float u = localPos.x - rectCenter.x;
+    float v = localPos.y - rectCenter.y;
+
+    float px = localPos.x;
+    float zx = 0.0;
+    float cosPhi = 1.0;
+    float sinPhi = 0.0;
+    if (abs(arcX) > 1e-4) {
+      float phi = (u / rectSpan.x) * arcX;
+      sinPhi = sin(phi);
+      cosPhi = cos(phi);
+      float invK = rectSpan.x / arcX;
+      px = rectCenter.x + invK * sinPhi;
+      zx = invK * (1.0 - cosPhi);
+    }
+
+    float arcY = clamp(vertCurv * 2.5, -PI, PI);
+    float py = localPos.y;
+    float zy = 0.0;
+    float cosPsi = 1.0;
+    float sinPsi = 0.0;
+    if (abs(arcY) > 1e-4) {
+      float psi = (v / rectSpan.y) * arcY;
+      sinPsi = sin(psi);
+      cosPsi = cos(psi);
+      float invKy = rectSpan.y / arcY;
+      py = rectCenter.y + invKy * sinPsi;
+      zy = invKy * (1.0 - cosPsi);
+    }
+
+    vec3 pos3 = vec3(px, py, depthOff + zx + zy);
+    vec3 dPosX = vec3(cosPhi, 0.0, sinPhi);
+    vec3 dPosY = vec3(0.0, cosPsi, sinPsi);
+    vec3 rawNormal = vec3(
+      -sinPhi * cosPsi,
+      -cosPhi * sinPsi,
+      cosPhi * cosPsi
+    );
+    float nLen = length(rawNormal);
+    vec3 normal = (nLen > 1e-6) ? (rawNormal / nLen) : vec3(0.0, 0.0, 1.0);
+
+    result = projectSurfacePos3WithJacobian(
+      pos3,
+      dPosX,
+      dPosY,
+      normal,
+      0.0,
+      viewport,
+      dpr,
+      camDist
+    );
   } else {
-    // Step 3 dispatch hook (cylinderFold, curvedPanel, wave).
-    // References all header/param slots so reflection remains consistent across
-    // Vulkan, Metal, GLES, and WebGL2 before Step 3 populates curved formulas.
-    float zBias = (u_vert.u_deformerParams.x + u_vert.u_deformerParams.y +
-                   u_vert.u_deformerParams.z + u_vert.u_deformerParams.w +
-                   u_vert.u_deformerHeader.y + u_vert.u_deformerHeader.z +
-                   u_vert.u_deformerHeader.w) * 0.0;
-    vec4 h = vec4(localPos.x, localPos.y, zBias, 1.0);
-    result.clipPos = projectHomogeneousLogical(h);
-    result.normal = vec3(0.0, 0.0, 1.0);
-    result.dPixDx = vec2(dpr.x, 0.0);
-    result.dPixDy = vec2(0.0, dpr.y);
+    // SlugWaveRibbonDeformer: traveling sinusoidal ribbon with analytic slope
+    // derivative k*A*cos(k*u + phase) and exact orthogonal surface normal.
+    float amp = u_vert.u_deformerParams.x;
+    float wavelength = max(u_vert.u_deformerParams.y, 1.0);
+    float phase = u_vert.u_deformerParams.z;
+    float angle = u_vert.u_deformerParams.w;
+    float zMult = u_vert.u_deformerHeader.z;
+    vec2 rectSpan = max(u_vert.u_sheetRect.zw, vec2(1.0));
+    vec2 rectCenter = u_vert.u_sheetRect.xy + rectSpan * 0.5;
+
+    vec2 wDir = vec2(cos(angle), sin(angle));
+    vec2 wPerp = vec2(-wDir.y, wDir.x);
+    float uCoord = dot(localPos - rectCenter, wDir);
+    float k = (2.0 * PI) / wavelength;
+    float eta = k * uCoord + phase;
+    float sinE = sin(eta);
+    float cosE = cos(eta);
+
+    float ampZ = amp * zMult;
+    vec2 xy = localPos + (amp * sinE) * wPerp;
+    float z = ampZ * sinE;
+    float g = k * amp * cosE;
+    float gz = k * ampZ * cosE;
+
+    vec3 dPosX = vec3(vec2(1.0, 0.0) + (g * wDir.x) * wPerp, gz * wDir.x);
+    vec3 dPosY = vec3(vec2(0.0, 1.0) + (g * wDir.y) * wPerp, gz * wDir.y);
+    vec3 normal = normalize(vec3(-gz * wDir, 1.0));
+
+    result = projectSurfacePos3WithJacobian(
+      vec3(xy, z),
+      dPosX,
+      dPosY,
+      normal,
+      0.0,
+      viewport,
+      dpr,
+      camDist
+    );
   }
   return result;
 }
@@ -114,19 +294,21 @@ const String _slugTextVert = r'''
 
 #include <surface_math.glsl>
 
-in vec2 a_localPos;      // Logical-pixel quad corner (Y-down)
+in vec2 a_localPos;      // Logical-pixel quad vertex (Y-down)
 in vec2 a_emCoord;       // Glyph-local em-space coordinate (Y-up)
-in vec2 a_dilateDir;     // Outward dilation signs (-1/+1, -1/+1) in glyph em-space
+in vec2 a_dilateDir;     // Outward dilation signs (-1/0/+1, -1/0/+1) in glyph em-space
 in vec4 a_emBasis;       // (dLocalX/dEmX, dLocalY/dEmX, dLocalX/dEmY, dLocalY/dEmY)
 in vec4 a_bandTransform; // (bandScaleX, bandScaleY, bandOffsetX, bandOffsetY)
 in vec4 a_bandMeta;      // (bandOriginX, bandOriginY, bandCount, opticalBoostEligible)
 in vec4 a_color;         // Unpremultiplied RGBA (or (1,1,1,groupOpacity) for gradients)
 in vec2 a_paintCoord;    // Emoji-local em-space coordinate (Y-up) for COLRv1 gradients
-in vec4 a_paintMeta;     // (paintKind, descTexelOffset, extendMode, invFontSize)
+in vec4 a_paintMeta;     // (paintKind, descTexelOffset, extendMode, signedInvFontSize)
 
 out vec2 v_emCoord;
 out vec2 v_paintCoord;
+out vec2 v_localPos;
 out vec3 v_normal;
+out float v_curlS;
 flat out vec4 v_bandTransform;
 flat out vec4 v_bandMeta;
 flat out vec4 v_color;
@@ -136,8 +318,8 @@ void main() {
   SurfaceEval baseEval = evalSurfaceWithJacobian(a_localPos);
 
   // Analytic screen-space pixel density along the glyph's local em axes.
-  // Works identically for standard text, COLRv0, and arbitrary affine COLRv1
-  // clip transforms (scale, rotation, shear, horizontal mirror) under 3D tilt.
+  // Works identically for standard text, COLRv0, mirrored verso pages, and
+  // arbitrary affine COLRv1 clip transforms under 3D tilt or curved folds.
   vec2 uLocal = a_emBasis.xy;
   vec2 vLocal = a_emBasis.zw;
   vec2 dPixEmX = baseEval.dPixDx * uLocal.x + baseEval.dPixDy * uLocal.y;
@@ -146,7 +328,8 @@ void main() {
   float pxPerEmY = max(length(dPixEmY), 0.05);
 
   // 0.75 physical-pixel outward dilation clamped to 2.5 logical px per axis
-  // so tilted 3D card glyphs never clip at grazing angles or blow up at horizon.
+  // so grazing-angle glyphs never clip or blow up at the cylinder horizon.
+  // Interior LOD1 seam vertices carry a_dilateDir == 0.0 so seams stay exact.
   float maxEmStepX = 2.5 / max(length(uLocal), 1.0);
   float maxEmStepY = 2.5 / max(length(vLocal), 1.0);
   vec2 dEm = a_dilateDir * vec2(
@@ -157,13 +340,17 @@ void main() {
   vec2 dLocal = uLocal * dEm.x + vLocal * dEm.y;
   vec2 dilatedLocal = a_localPos + dLocal;
   vec2 dilatedEm = a_emCoord + dEm;
-  vec2 dilatedPaint = a_paintCoord + vec2(dLocal.x, -dLocal.y) * a_paintMeta.w;
+  float invFontSize = abs(a_paintMeta.w);
+  float mirrorSignX = (a_paintMeta.w < 0.0) ? -1.0 : 1.0;
+  vec2 dilatedPaint = a_paintCoord + vec2(dLocal.x * mirrorSignX, -dLocal.y) * invFontSize;
 
   SurfaceEval finalEval = evalSurfaceWithJacobian(dilatedLocal);
 
   v_emCoord = dilatedEm;
   v_paintCoord = dilatedPaint;
+  v_localPos = dilatedLocal;
   v_normal = finalEval.normal;
+  v_curlS = finalEval.curlS;
   v_bandTransform = a_bandTransform;
   v_bandMeta = a_bandMeta;
   v_color = a_color;
@@ -179,7 +366,9 @@ const String _slugTextFrag = r'''
 const float PI = 3.14159265358979323846;
 
 uniform SlugFragUniforms {
-  vec4 u_renderParams; // (opticalStemBoost, specularIntensity, debugOverlay, extra)
+  vec4 u_renderParams; // (opticalStemBoost, specularIntensity, debugOverlay, shadingStrength)
+  vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
 } u_frag;
 
 uniform sampler2D u_curveTex; // RGBA32F, width 4096
@@ -188,7 +377,9 @@ uniform sampler2D u_paintTex; // RGBA32F, width 1024 (COLRv1 gradient table)
 
 in vec2 v_emCoord;
 in vec2 v_paintCoord;
+in vec2 v_localPos;
 in vec3 v_normal;
+in float v_curlS;
 flat in vec4 v_bandTransform;
 flat in vec4 v_bandMeta;
 flat in vec4 v_color;
@@ -434,11 +625,77 @@ vec4 evalGradientPaint(int paintKind, int descBase, int extendMode, vec2 emojiCo
   return gradColor;
 }
 
+float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+  float R = max(curlParams.x, 1.0);
+  float curlActive = curlParams.y;
+  float layerMode = curlParams.z;
+  float maxCurlS = curlParams.w;
+  float result = 1.0;
+
+  if (maxCurlS > 0.5) {
+    vec2 foldOrigin = curlGeom.xy;
+    vec2 foldDir = curlGeom.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float liftStrength = clamp(maxCurlS / (R * 1.25), 0.0, 1.0);
+
+    if (layerMode < 0.5) {
+      float shadowSpan = R * 1.65;
+      float d = max(s - R * 0.35, 0.0);
+      float t = clamp(d / max(shadowSpan, 1.0), 0.0, 1.0);
+      float smoothFalloff = t * t * (3.0 - 2.0 * t);
+      result = mix(1.0 - 0.38 * liftStrength, 1.0, smoothFalloff);
+    } else if (layerMode < 1.5) {
+      float piR = PI * R;
+      float flapReach = max(maxCurlS - piR, 0.0);
+      float flapStrength = clamp(flapReach / (R * 0.8), 0.0, 1.0);
+      float softW = max(R * 0.75, 16.0);
+
+      float sClamped = min(s, 0.0);
+      float creaseT = smoothstep(-R * 1.6, 0.0, sClamped);
+      float creaseShade = 0.14 * liftStrength * creaseT;
+
+      float flapMask = smoothstep(-flapReach - softW, -flapReach + softW * 0.4, sClamped);
+      float flapShade = 0.16 * flapStrength * flapMask;
+      float baseShadow = 1.0 - (creaseShade + flapShade);
+
+      if (s > 0.0 && curlActive > 0.5) {
+        float u = clamp(s / (0.5 * PI * R), 0.0, 1.0);
+        result = mix(baseShadow, baseShadow * 0.68, u * u);
+      } else {
+        result = baseShadow;
+      }
+    } else {
+      float piR = PI * R;
+      float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
+      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+    }
+  }
+  return result;
+}
+
 void main() {
   // HARDWARE INVARIANT #1: Hoist fwidth(v_emCoord) to line 1 of main(), above
   // every if/branch/discard, and NEVER use early return statements in main().
   vec2 emsPerPixel = max(fwidth(v_emCoord), vec2(1e-5));
   vec2 pixelsPerEm = 1.0 / emsPerPixel;
+
+  float R = max(u_frag.u_curlParams.x, 1.0);
+  float curlActive = u_frag.u_curlParams.y;
+  float layerMode = u_frag.u_curlParams.z;
+  float maxCurlS = u_frag.u_curlParams.w;
+  float horizonS = 0.5 * PI * R;
+
+  if (curlActive > 0.5) {
+    if (layerMode > 0.5 && layerMode < 1.5) {
+      if (v_curlS > horizonS) {
+        discard;
+      }
+    } else if (layerMode > 1.5) {
+      if (v_curlS <= horizonS) {
+        discard;
+      }
+    }
+  }
 
   int bandCount = max(int(round(v_bandMeta.z)), 1);
   ivec2 glyphLoc = ivec2(int(round(v_bandMeta.x)), int(round(v_bandMeta.y)));
@@ -527,7 +784,7 @@ void main() {
   float opticalBoostFlag = u_frag.u_renderParams.x;
   float specularIntensity = clamp(u_frag.u_renderParams.y, 0.0, 1.0);
   float debugMode = u_frag.u_renderParams.z;
-  float reservedParam = u_frag.u_renderParams.w;
+  float shadingStrength = clamp(u_frag.u_renderParams.w, 0.0, 1.0);
 
   // Use if/else rather than early return so SPIRV-Cross never wraps main()
   // in a do { ... break; } while (false) loop (preserves ANGLE/D3D11 fwidth).
@@ -549,26 +806,42 @@ void main() {
       paintPremul = evalGradientPaint(paintKind, descBase, extendMode, v_paintCoord) * v_color.a;
     }
 
-    if (specularIntensity > 0.001 && paintPremul.a > 1e-5) {
-      vec3 baseRgb = paintPremul.rgb / paintPremul.a;
-      vec3 N = normalize(v_normal);
-      if (N.z < 0.0) {
-        N = -N;
+    if (paintPremul.a > 1e-5) {
+      if (maxCurlS > 0.5) {
+        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+        vec3 N = normalize(v_normal);
+        if (layerMode > 1.5) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float diffuse = 0.74 + 0.26 * ndotl;
+        float shadow = computeCurlShadow(v_localPos, u_frag.u_curlGeom, u_frag.u_curlParams);
+        float light = diffuse * shadow;
+        vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light), 0.0, 1.0);
+        paintPremul.rgb = litRgb * paintPremul.a;
+      } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
+        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+        vec3 N = normalize(v_normal);
+        if (N.z < 0.0) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
+        vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+        float shadeMix = max(specularIntensity, shadingStrength);
+        vec3 litRgb = clamp(
+          baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40),
+          0.0,
+          1.0
+        );
+        paintPremul.rgb = litRgb * paintPremul.a;
       }
-      vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
-      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-      float ndotl = clamp(dot(N, L), 0.0, 1.0);
-      float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
-      vec3 litRgb = clamp(
-        baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, specularIntensity) + vec3(spec * 0.40),
-        0.0,
-        1.0
-      );
-      paintPremul.rgb = litRgb * paintPremul.a;
     }
 
-    // Step 4 debug overlay hook (keeps debugMode/reservedParam statically live).
-    if (debugMode > 0.5 && reservedParam < -1000.0) {
+    // Step 4 debug overlay hook (keeps debugMode statically live).
+    if (debugMode > 0.5 && maxCurlS < -1000.0) {
       paintPremul = vec4(1.0, 0.0, 1.0, 1.0);
     }
 
@@ -583,18 +856,22 @@ const String _emojiSpriteVert = r'''
 
 #include <surface_math.glsl>
 
-in vec2 a_localPos; // Logical-pixel quad corner (Y-down)
+in vec2 a_localPos; // Logical-pixel quad vertex (Y-down)
 in vec2 a_uv;       // Normalized atlas UV in [0..1]
 in vec4 a_tint;     // Unpremultiplied RGBA tint/opacity
 
 out vec2 v_uv;
+out vec2 v_localPos;
 out vec3 v_normal;
+out float v_curlS;
 flat out vec4 v_tint;
 
 void main() {
   SurfaceEval eval = evalSurfaceWithJacobian(a_localPos);
   v_uv = a_uv;
+  v_localPos = a_localPos;
   v_normal = eval.normal;
+  v_curlS = eval.curlS;
   v_tint = a_tint;
   gl_Position = eval.clipPos;
 }
@@ -603,30 +880,119 @@ void main() {
 const String _emojiSpriteFrag = r'''
 #version 460 core
 
+const float PI = 3.14159265358979323846;
+
 uniform SpriteFragUniforms {
-  vec4 u_spriteParams; // (specularIntensity, reserved0, reserved1, reserved2)
+  vec4 u_spriteParams; // (specularIntensity, shadingStrength, reserved0, reserved1)
+  vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
 } u_spriteFrag;
 
 uniform sampler2D u_spriteAtlas; // Premultiplied RGBA8, linear filtered
 
 in vec2 v_uv;
+in vec2 v_localPos;
 in vec3 v_normal;
+in float v_curlS;
 flat in vec4 v_tint;
 
 out vec4 frag_color;
 
+float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+  float R = max(curlParams.x, 1.0);
+  float curlActive = curlParams.y;
+  float layerMode = curlParams.z;
+  float maxCurlS = curlParams.w;
+  float result = 1.0;
+
+  if (maxCurlS > 0.5) {
+    vec2 foldOrigin = curlGeom.xy;
+    vec2 foldDir = curlGeom.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float liftStrength = clamp(maxCurlS / (R * 1.25), 0.0, 1.0);
+
+    if (layerMode < 0.5) {
+      float shadowSpan = R * 1.65;
+      float d = max(s - R * 0.35, 0.0);
+      float t = clamp(d / max(shadowSpan, 1.0), 0.0, 1.0);
+      float smoothFalloff = t * t * (3.0 - 2.0 * t);
+      result = mix(1.0 - 0.38 * liftStrength, 1.0, smoothFalloff);
+    } else if (layerMode < 1.5) {
+      float piR = PI * R;
+      float flapReach = max(maxCurlS - piR, 0.0);
+      float flapStrength = clamp(flapReach / (R * 0.8), 0.0, 1.0);
+      float softW = max(R * 0.75, 16.0);
+
+      float sClamped = min(s, 0.0);
+      float creaseT = smoothstep(-R * 1.6, 0.0, sClamped);
+      float creaseShade = 0.14 * liftStrength * creaseT;
+
+      float flapMask = smoothstep(-flapReach - softW, -flapReach + softW * 0.4, sClamped);
+      float flapShade = 0.16 * flapStrength * flapMask;
+      float baseShadow = 1.0 - (creaseShade + flapShade);
+
+      if (s > 0.0 && curlActive > 0.5) {
+        float u = clamp(s / (0.5 * PI * R), 0.0, 1.0);
+        result = mix(baseShadow, baseShadow * 0.68, u * u);
+      } else {
+        result = baseShadow;
+      }
+    } else {
+      float piR = PI * R;
+      float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
+      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+    }
+  }
+  return result;
+}
+
 void main() {
+  float R = max(u_spriteFrag.u_curlParams.x, 1.0);
+  float curlActive = u_spriteFrag.u_curlParams.y;
+  float layerMode = u_spriteFrag.u_curlParams.z;
+  float maxCurlS = u_spriteFrag.u_curlParams.w;
+  float horizonS = 0.5 * PI * R;
+
+  if (curlActive > 0.5) {
+    if (layerMode > 0.5 && layerMode < 1.5) {
+      if (v_curlS > horizonS) {
+        discard;
+      }
+    } else if (layerMode > 1.5) {
+      if (v_curlS <= horizonS) {
+        discard;
+      }
+    }
+  }
+
   vec4 texel = texture(u_spriteAtlas, v_uv);
   vec4 premul = vec4(texel.rgb * v_tint.rgb * v_tint.a, texel.a * v_tint.a);
   float specularIntensity = clamp(u_spriteFrag.u_spriteParams.x, 0.0, 1.0);
-  float keepParams = (u_spriteFrag.u_spriteParams.y +
-                      u_spriteFrag.u_spriteParams.z +
+  float shadingStrength = clamp(u_spriteFrag.u_spriteParams.y, 0.0, 1.0);
+  float keepParams = (u_spriteFrag.u_spriteParams.z +
                       u_spriteFrag.u_spriteParams.w) * 0.0;
 
   if (premul.a <= 0.001) {
     frag_color = vec4(0.0);
   } else {
-    if (specularIntensity > 0.001) {
+    if (maxCurlS > 0.5) {
+      vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
+      vec3 N = normalize(v_normal);
+      if (layerMode > 1.5) {
+        N = -N;
+      }
+      vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+      float ndotl = clamp(dot(N, L), 0.0, 1.0);
+      float diffuse = 0.74 + 0.26 * ndotl;
+      float shadow = computeCurlShadow(
+        v_localPos,
+        u_spriteFrag.u_curlGeom,
+        u_spriteFrag.u_curlParams
+      );
+      float light = diffuse * shadow;
+      vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light) + vec3(keepParams), 0.0, 1.0);
+      premul.rgb = litRgb * premul.a;
+    } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
       vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
       vec3 N = normalize(v_normal);
       if (N.z < 0.0) {
@@ -636,8 +1002,9 @@ void main() {
       vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
       float ndotl = clamp(dot(N, L), 0.0, 1.0);
       float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+      float shadeMix = max(specularIntensity, shadingStrength);
       vec3 litRgb = clamp(
-        baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, specularIntensity) + vec3(spec * 0.40) + vec3(keepParams),
+        baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40) + vec3(keepParams),
         0.0,
         1.0
       );
@@ -647,5 +1014,189 @@ void main() {
     }
     frag_color = premul;
   }
+}
+''';
+
+const String _sheetSurfaceVert = r'''
+#version 460 core
+
+#include <surface_math.glsl>
+
+in vec2 a_uv; // Unit sheet UV in [0..1] x [0..1]
+
+out vec2 v_localPos;
+out vec3 v_normal;
+out float v_curlS;
+
+void main() {
+  vec2 localPos = u_vert.u_sheetRect.xy + a_uv * u_vert.u_sheetRect.zw;
+  SurfaceEval eval = evalSurfaceWithJacobian(localPos);
+  v_localPos = localPos;
+  v_normal = eval.normal;
+  v_curlS = eval.curlS;
+  gl_Position = eval.clipPos;
+}
+''';
+
+const String _sheetSurfaceFrag = r'''
+#version 460 core
+
+const float PI = 3.14159265358979323846;
+
+uniform SheetFragUniforms {
+  vec4 u_sheetColor;  // (r, g, b, a) unpremultiplied base sheet color
+  vec4 u_borderColor; // (r, g, b, a) unpremultiplied border color
+  vec4 u_sheetRect;   // (rectX, rectY, rectW, rectH)
+  vec4 u_sheetStyle;  // (cornerRadius, borderWidth, shadingStrength, specularIntensity)
+  vec4 u_curlGeom;    // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;  // (radius, curlActive, layerMode, maxCurlS)
+} u_sheetFrag;
+
+in vec2 v_localPos;
+in vec3 v_normal;
+in float v_curlS;
+
+out vec4 frag_color;
+
+float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+  float R = max(curlParams.x, 1.0);
+  float curlActive = curlParams.y;
+  float layerMode = curlParams.z;
+  float maxCurlS = curlParams.w;
+  float result = 1.0;
+
+  if (maxCurlS > 0.5) {
+    vec2 foldOrigin = curlGeom.xy;
+    vec2 foldDir = curlGeom.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float liftStrength = clamp(maxCurlS / (R * 1.25), 0.0, 1.0);
+
+    if (layerMode < 0.5) {
+      float shadowSpan = R * 1.65;
+      float d = max(s - R * 0.35, 0.0);
+      float t = clamp(d / max(shadowSpan, 1.0), 0.0, 1.0);
+      float smoothFalloff = t * t * (3.0 - 2.0 * t);
+      result = mix(1.0 - 0.38 * liftStrength, 1.0, smoothFalloff);
+    } else if (layerMode < 1.5) {
+      float piR = PI * R;
+      float flapReach = max(maxCurlS - piR, 0.0);
+      float flapStrength = clamp(flapReach / (R * 0.8), 0.0, 1.0);
+      float softW = max(R * 0.75, 16.0);
+
+      float sClamped = min(s, 0.0);
+      float creaseT = smoothstep(-R * 1.6, 0.0, sClamped);
+      float creaseShade = 0.14 * liftStrength * creaseT;
+
+      float flapMask = smoothstep(-flapReach - softW, -flapReach + softW * 0.4, sClamped);
+      float flapShade = 0.16 * flapStrength * flapMask;
+      float baseShadow = 1.0 - (creaseShade + flapShade);
+
+      if (s > 0.0 && curlActive > 0.5) {
+        float u = clamp(s / (0.5 * PI * R), 0.0, 1.0);
+        result = mix(baseShadow, baseShadow * 0.68, u * u);
+      } else {
+        result = baseShadow;
+      }
+    } else {
+      float piR = PI * R;
+      float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
+      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+    }
+  }
+  return result;
+}
+
+void main() {
+  // Hoist screen-space derivatives to top of main() before any conditional discard.
+  vec2 localFw = fwidth(v_localPos);
+
+  vec2 halfSize = max(u_sheetFrag.u_sheetRect.zw * 0.5, vec2(0.5));
+  vec2 center = u_sheetFrag.u_sheetRect.xy + halfSize;
+  float maxCorner = min(halfSize.x, halfSize.y);
+  float cornerR = clamp(u_sheetFrag.u_sheetStyle.x, 0.0, maxCorner);
+  vec2 q = abs(v_localPos - center) - (halfSize - vec2(cornerR));
+  float sdf = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - cornerR;
+
+  float R = max(u_sheetFrag.u_curlParams.x, 1.0);
+  float curlActive = u_sheetFrag.u_curlParams.y;
+  float layerMode = u_sheetFrag.u_curlParams.z;
+  float maxCurlS = u_sheetFrag.u_curlParams.w;
+  float horizonS = 0.5 * PI * R;
+
+  if (sdf > 0.0) {
+    discard;
+  }
+  if (curlActive > 0.5) {
+    if (layerMode > 0.5 && layerMode < 1.5) {
+      if (v_curlS > horizonS) {
+        discard;
+      }
+    } else if (layerMode > 1.5) {
+      if (v_curlS <= horizonS) {
+        discard;
+      }
+    }
+  }
+
+  vec3 baseRgb = u_sheetFrag.u_sheetColor.rgb;
+  float baseAlpha = u_sheetFrag.u_sheetColor.a;
+  float borderW = max(u_sheetFrag.u_sheetStyle.y, 0.0);
+  float shadingStrength = clamp(u_sheetFrag.u_sheetStyle.z, 0.0, 1.0);
+  float specularIntensity = clamp(u_sheetFrag.u_sheetStyle.w, 0.0, 1.0);
+
+  if (borderW > 0.001 && u_sheetFrag.u_borderColor.a > 0.001) {
+    float edgePx = max(max(localFw.x, localFw.y), 0.5);
+    float borderMask = smoothstep(-borderW - edgePx, -borderW + edgePx * 0.25, sdf);
+    baseRgb = mix(
+      baseRgb,
+      u_sheetFrag.u_borderColor.rgb,
+      borderMask * u_sheetFrag.u_borderColor.a
+    );
+  }
+
+  vec3 litRgb = baseRgb;
+  if (maxCurlS > 0.5) {
+    vec3 N = normalize(v_normal);
+    if (layerMode > 1.5) {
+      N = -N;
+    }
+    vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+    float ndotl = clamp(dot(N, L), 0.0, 1.0);
+    float diffuse = 0.74 + 0.26 * ndotl;
+    float shadow = computeCurlShadow(
+      v_localPos,
+      u_sheetFrag.u_curlGeom,
+      u_sheetFrag.u_curlParams
+    );
+
+    float ridgeSheen = 0.0;
+    if (curlActive > 0.5 && layerMode > 1.5 && v_curlS < PI * R) {
+      float theta = clamp(v_curlS / R, 0.5 * PI, PI);
+      float crest = sin((theta - 0.5 * PI) * 2.0);
+      ridgeSheen = max(crest, 0.0) * 0.038;
+    }
+
+    float edgeShade = (borderW <= 0.001)
+      ? mix(0.93, 1.0, smoothstep(0.0, 2.5, -sdf))
+      : 1.0;
+
+    litRgb = clamp(baseRgb * (diffuse * shadow + ridgeSheen) * edgeShade, 0.0, 1.0);
+  } else if (shadingStrength > 0.001 || specularIntensity > 0.001) {
+    vec3 N = normalize(v_normal);
+    if (N.z < 0.0) {
+      N = -N;
+    }
+    vec3 L = normalize(vec3(-0.28, -0.35, 0.89));
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+    float ndotl = clamp(dot(N, L), 0.0, 1.0);
+    float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+    litRgb = clamp(
+      baseRgb * mix(1.0, 0.72 + 0.34 * ndotl, shadingStrength) + vec3(spec * 0.26),
+      0.0,
+      1.0
+    );
+  }
+
+  frag_color = vec4(litRgb * baseAlpha, baseAlpha);
 }
 ''';

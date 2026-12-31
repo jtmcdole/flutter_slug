@@ -3,7 +3,9 @@
 const float PI = 3.14159265358979323846;
 
 uniform SlugFragUniforms {
-  vec4 u_renderParams; // (opticalStemBoost, specularIntensity, debugOverlay, extra)
+  vec4 u_renderParams; // (opticalStemBoost, specularIntensity, debugOverlay, shadingStrength)
+  vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
 } u_frag;
 
 uniform sampler2D u_curveTex; // RGBA32F, width 4096
@@ -12,7 +14,9 @@ uniform sampler2D u_paintTex; // RGBA32F, width 1024 (COLRv1 gradient table)
 
 in vec2 v_emCoord;
 in vec2 v_paintCoord;
+in vec2 v_localPos;
 in vec3 v_normal;
+in float v_curlS;
 flat in vec4 v_bandTransform;
 flat in vec4 v_bandMeta;
 flat in vec4 v_color;
@@ -258,11 +262,77 @@ vec4 evalGradientPaint(int paintKind, int descBase, int extendMode, vec2 emojiCo
   return gradColor;
 }
 
+float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+  float R = max(curlParams.x, 1.0);
+  float curlActive = curlParams.y;
+  float layerMode = curlParams.z;
+  float maxCurlS = curlParams.w;
+  float result = 1.0;
+
+  if (maxCurlS > 0.5) {
+    vec2 foldOrigin = curlGeom.xy;
+    vec2 foldDir = curlGeom.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float liftStrength = clamp(maxCurlS / (R * 1.25), 0.0, 1.0);
+
+    if (layerMode < 0.5) {
+      float shadowSpan = R * 1.65;
+      float d = max(s - R * 0.35, 0.0);
+      float t = clamp(d / max(shadowSpan, 1.0), 0.0, 1.0);
+      float smoothFalloff = t * t * (3.0 - 2.0 * t);
+      result = mix(1.0 - 0.38 * liftStrength, 1.0, smoothFalloff);
+    } else if (layerMode < 1.5) {
+      float piR = PI * R;
+      float flapReach = max(maxCurlS - piR, 0.0);
+      float flapStrength = clamp(flapReach / (R * 0.8), 0.0, 1.0);
+      float softW = max(R * 0.75, 16.0);
+
+      float sClamped = min(s, 0.0);
+      float creaseT = smoothstep(-R * 1.6, 0.0, sClamped);
+      float creaseShade = 0.14 * liftStrength * creaseT;
+
+      float flapMask = smoothstep(-flapReach - softW, -flapReach + softW * 0.4, sClamped);
+      float flapShade = 0.16 * flapStrength * flapMask;
+      float baseShadow = 1.0 - (creaseShade + flapShade);
+
+      if (s > 0.0 && curlActive > 0.5) {
+        float u = clamp(s / (0.5 * PI * R), 0.0, 1.0);
+        result = mix(baseShadow, baseShadow * 0.68, u * u);
+      } else {
+        result = baseShadow;
+      }
+    } else {
+      float piR = PI * R;
+      float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
+      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+    }
+  }
+  return result;
+}
+
 void main() {
   // HARDWARE INVARIANT #1: Hoist fwidth(v_emCoord) to line 1 of main(), above
   // every if/branch/discard, and NEVER use early return statements in main().
   vec2 emsPerPixel = max(fwidth(v_emCoord), vec2(1e-5));
   vec2 pixelsPerEm = 1.0 / emsPerPixel;
+
+  float R = max(u_frag.u_curlParams.x, 1.0);
+  float curlActive = u_frag.u_curlParams.y;
+  float layerMode = u_frag.u_curlParams.z;
+  float maxCurlS = u_frag.u_curlParams.w;
+  float horizonS = 0.5 * PI * R;
+
+  if (curlActive > 0.5) {
+    if (layerMode > 0.5 && layerMode < 1.5) {
+      if (v_curlS > horizonS) {
+        discard;
+      }
+    } else if (layerMode > 1.5) {
+      if (v_curlS <= horizonS) {
+        discard;
+      }
+    }
+  }
 
   int bandCount = max(int(round(v_bandMeta.z)), 1);
   ivec2 glyphLoc = ivec2(int(round(v_bandMeta.x)), int(round(v_bandMeta.y)));
@@ -351,7 +421,7 @@ void main() {
   float opticalBoostFlag = u_frag.u_renderParams.x;
   float specularIntensity = clamp(u_frag.u_renderParams.y, 0.0, 1.0);
   float debugMode = u_frag.u_renderParams.z;
-  float reservedParam = u_frag.u_renderParams.w;
+  float shadingStrength = clamp(u_frag.u_renderParams.w, 0.0, 1.0);
 
   // Use if/else rather than early return so SPIRV-Cross never wraps main()
   // in a do { ... break; } while (false) loop (preserves ANGLE/D3D11 fwidth).
@@ -373,26 +443,42 @@ void main() {
       paintPremul = evalGradientPaint(paintKind, descBase, extendMode, v_paintCoord) * v_color.a;
     }
 
-    if (specularIntensity > 0.001 && paintPremul.a > 1e-5) {
-      vec3 baseRgb = paintPremul.rgb / paintPremul.a;
-      vec3 N = normalize(v_normal);
-      if (N.z < 0.0) {
-        N = -N;
+    if (paintPremul.a > 1e-5) {
+      if (maxCurlS > 0.5) {
+        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+        vec3 N = normalize(v_normal);
+        if (layerMode > 1.5) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float diffuse = 0.74 + 0.26 * ndotl;
+        float shadow = computeCurlShadow(v_localPos, u_frag.u_curlGeom, u_frag.u_curlParams);
+        float light = diffuse * shadow;
+        vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light), 0.0, 1.0);
+        paintPremul.rgb = litRgb * paintPremul.a;
+      } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
+        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+        vec3 N = normalize(v_normal);
+        if (N.z < 0.0) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
+        vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+        float shadeMix = max(specularIntensity, shadingStrength);
+        vec3 litRgb = clamp(
+          baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40),
+          0.0,
+          1.0
+        );
+        paintPremul.rgb = litRgb * paintPremul.a;
       }
-      vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
-      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-      float ndotl = clamp(dot(N, L), 0.0, 1.0);
-      float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
-      vec3 litRgb = clamp(
-        baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, specularIntensity) + vec3(spec * 0.40),
-        0.0,
-        1.0
-      );
-      paintPremul.rgb = litRgb * paintPremul.a;
     }
 
-    // Step 4 debug overlay hook (keeps debugMode/reservedParam statically live).
-    if (debugMode > 0.5 && reservedParam < -1000.0) {
+    // Step 4 debug overlay hook (keeps debugMode statically live).
+    if (debugMode > 0.5 && maxCurlS < -1000.0) {
       paintPremul = vec4(1.0, 0.0, 1.0, 1.0);
     }
 

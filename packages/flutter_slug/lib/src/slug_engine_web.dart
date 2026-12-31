@@ -12,8 +12,10 @@ import 'package:web/web.dart' as web;
 
 import 'deformer.dart';
 import 'glyph_motion.dart';
+import 'slug_layer.dart';
 import 'slug_mesh_builder.dart';
 import 'slug_paint_table.dart';
+import 'slug_render_plan.dart';
 import 'slug_sprite_atlas.dart';
 import 'slug_uniforms.dart';
 import 'slug_web_shader_fallback.dart';
@@ -68,20 +70,26 @@ final class _WebShaderSources {
     required this.slugFrag,
     required this.spriteVert,
     required this.spriteFrag,
+    required this.sheetVert,
+    required this.sheetFrag,
   });
 
   final String slugVert;
   final String slugFrag;
   final String spriteVert;
   final String spriteFrag;
+  final String sheetVert;
+  final String sheetFrag;
 }
 
 /// Zero-PlatformView WebGL2 `OffscreenCanvas` GPU backend for [SlugEngine].
 ///
 /// Translates the single-source GLSL 460 shaders into `#version 300 es`,
-/// supports incremental `texSubImage2D` dirty-row uploads, queries GPU frame
-/// latency via `EXT_disjoint_timer_query_webgl2` when available, and exports
-/// frames synchronously via `OffscreenCanvas.transferToImageBitmap()` ->
+/// runs front-to-back disjoint-bit hardware stencil masking (resetting
+/// `gl.stencilMask(0xFF)` before every `gl.clear`), supports incremental
+/// `texSubImage2D` dirty-row uploads, queries GPU frame latency via
+/// `EXT_disjoint_timer_query_webgl2` when available, and exports frames
+/// synchronously via `OffscreenCanvas.transferToImageBitmap()` ->
 /// `ui_web.createImageFromImageBitmap()`.
 final class SlugEngineBackend {
   SlugEngineBackend._({
@@ -96,6 +104,7 @@ final class SlugEngineBackend {
     _vertUniformData = ByteData.sublistView(_vertUniformBytes);
     _slugFragUniformData = ByteData.sublistView(_slugFragUniformBytes);
     _spriteFragUniformData = ByteData.sublistView(_spriteFragUniformBytes);
+    _sheetFragUniformData = ByteData.sublistView(_sheetFragUniformBytes);
     _contextLostHandler = _onContextLost.toJS;
     _contextRestoredHandler = _onContextRestored.toJS;
     _canvas.addEventListener('webglcontextlost', _contextLostHandler);
@@ -106,6 +115,8 @@ final class SlugEngineBackend {
   static const int _vertUboBinding = 0;
   static const int _slugFragUboBinding = 1;
   static const int _spriteFragUboBinding = 2;
+  static const int _sheetFragUboBinding = 3;
+  static const int _sheetGridSubdivisions = 64;
 
   /// Creates and initializes the WebGL2 `OffscreenCanvas` backend.
   static Future<SlugEngineBackend> create({required SlugTuning tuning}) async {
@@ -115,6 +126,8 @@ final class SlugEngineBackend {
       _loadShaderText('slug_text.frag'),
       _loadShaderText('emoji_sprite.vert'),
       _loadShaderText('emoji_sprite.frag'),
+      _loadShaderText('sheet_surface.vert'),
+      _loadShaderText('sheet_surface.frag'),
     ]);
 
     final sharedMath = _prepareStd140(files[0]);
@@ -123,6 +136,8 @@ final class SlugEngineBackend {
       slugFrag: _translateToGles300(files[2]),
       spriteVert: _translateToGles300(files[3], sharedMath: sharedMath),
       spriteFrag: _translateToGles300(files[4]),
+      sheetVert: _translateToGles300(files[5], sharedMath: sharedMath),
+      sheetFrag: _translateToGles300(files[6]),
     );
 
     final canvas = web.OffscreenCanvas(1, 1);
@@ -185,6 +200,10 @@ final class SlugEngineBackend {
         .replaceFirst(
           'uniform SpriteFragUniforms {',
           'layout(std140) uniform SpriteFragUniforms {',
+        )
+        .replaceFirst(
+          'uniform SheetFragUniforms {',
+          'layout(std140) uniform SheetFragUniforms {',
         );
   }
 
@@ -215,18 +234,34 @@ final class SlugEngineBackend {
   final Uint8List _spriteFragUniformBytes = Uint8List(
     SpriteFragUniformOffsets.std140.totalSize,
   );
+  final Uint8List _sheetFragUniformBytes = Uint8List(
+    SheetFragUniformOffsets.std140.totalSize,
+  );
   late final ByteData _vertUniformData;
   late final ByteData _slugFragUniformData;
   late final ByteData _spriteFragUniformData;
+  late final ByteData _sheetFragUniformData;
 
   late final JSExportedDartFunction _contextLostHandler;
   late final JSExportedDartFunction _contextRestoredHandler;
 
   web.WebGLProgram? _slugProgram;
   web.WebGLProgram? _spriteProgram;
+  web.WebGLProgram? _sheetProgram;
   web.WebGLBuffer? _vertUbo;
   web.WebGLBuffer? _slugFragUbo;
   web.WebGLBuffer? _spriteFragUbo;
+  web.WebGLBuffer? _sheetFragUbo;
+
+  web.WebGLVertexArrayObject? _flatSheetVao;
+  web.WebGLBuffer? _flatSheetVb;
+  web.WebGLBuffer? _flatSheetIb;
+  int _flatSheetIndexCount = 0;
+
+  web.WebGLVertexArrayObject? _gridSheetVao;
+  web.WebGLBuffer? _gridSheetVb;
+  web.WebGLBuffer? _gridSheetIb;
+  int _gridSheetIndexCount = 0;
 
   web.WebGLTexture? _curveTexture;
   web.WebGLTexture? _bandTexture;
@@ -271,7 +306,18 @@ final class SlugEngineBackend {
   SlugAtlas? get currentAtlas => _uploadedAtlas;
 
   /// Number of color surfaces allocated (`1` for single `OffscreenCanvas`).
-  int get colorRingTextureCount => _fbWidth > 0 && _fbHeight > 0 ? 1 : 0;
+  int get colorRingTextureCount =>
+      !_disposed && _fbWidth > 0 && _fbHeight > 0 ? 1 : 0;
+
+  /// Number of stencil buffers retained (`1` built into `OffscreenCanvas`).
+  int get stencilTextureCount =>
+      !_disposed && _fbWidth > 0 && _fbHeight > 0 ? 1 : 0;
+
+  /// Physical stencil buffer width in pixels (`0` when unallocated).
+  int get stencilTextureWidth => stencilTextureCount > 0 ? _fbWidth : 0;
+
+  /// Physical stencil buffer height in pixels (`0` when unallocated).
+  int get stencilTextureHeight => stencilTextureCount > 0 ? _fbHeight : 0;
 
   /// Number of cached GPU meshes in the bounded LRU cache.
   int get cachedMeshCount => _meshCache.length;
@@ -353,6 +399,17 @@ final class SlugEngineBackend {
       label: 'EmojiSprite',
     );
 
+    _sheetProgram = _linkProgram(
+      vertSource: _sources.sheetVert,
+      fragSource: _sources.sheetFrag,
+      attribLocations: const {'a_uv': 0},
+      uboBindings: const {
+        'VertUniforms': _vertUboBinding,
+        'SheetFragUniforms': _sheetFragUboBinding,
+      },
+      label: 'SheetSurface',
+    );
+
     gl.useProgram(_slugProgram);
     final curveLoc = gl.getUniformLocation(_slugProgram!, 'u_curveTex');
     final bandLoc = gl.getUniformLocation(_slugProgram!, 'u_bandTex');
@@ -369,6 +426,9 @@ final class SlugEngineBackend {
     _vertUbo = _createUbo(_vertUniformBytes, _vertUboBinding);
     _slugFragUbo = _createUbo(_slugFragUniformBytes, _slugFragUboBinding);
     _spriteFragUbo = _createUbo(_spriteFragUniformBytes, _spriteFragUboBinding);
+    _sheetFragUbo = _createUbo(_sheetFragUniformBytes, _sheetFragUboBinding);
+
+    _initSheetMeshes();
 
     _curveTexture = _create2DTexture(
       unit: web.WebGL2RenderingContext.TEXTURE0,
@@ -419,6 +479,55 @@ final class SlugEngineBackend {
     _paintTexHeight = 0;
     _spriteTexHeight = 0;
     _syncAuxTextures();
+  }
+
+  void _initSheetMeshes() {
+    final (flatVerts, flatIdx) = SlugMeshBuilder.buildSheetGrid(1, 1);
+    final (flatVao, flatVb, flatIb) = _createSheetVao(flatVerts, flatIdx);
+    _flatSheetVao = flatVao;
+    _flatSheetVb = flatVb;
+    _flatSheetIb = flatIb;
+    _flatSheetIndexCount = flatIdx.length;
+
+    final (gridVerts, gridIdx) = SlugMeshBuilder.buildSheetGrid(
+      _sheetGridSubdivisions,
+      _sheetGridSubdivisions,
+    );
+    final (gridVao, gridVb, gridIb) = _createSheetVao(gridVerts, gridIdx);
+    _gridSheetVao = gridVao;
+    _gridSheetVb = gridVb;
+    _gridSheetIb = gridIb;
+    _gridSheetIndexCount = gridIdx.length;
+  }
+
+  (web.WebGLVertexArrayObject?, web.WebGLBuffer?, web.WebGLBuffer?)
+  _createSheetVao(Float32List verts, Uint16List indices) {
+    final gl = _gl;
+    final vao = gl.createVertexArray();
+    final vb = gl.createBuffer();
+    final ib = gl.createBuffer();
+
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(web.WebGL2RenderingContext.ARRAY_BUFFER, vb);
+    gl.bufferData(
+      web.WebGL2RenderingContext.ARRAY_BUFFER,
+      verts.toJS,
+      web.WebGL2RenderingContext.STATIC_DRAW,
+    );
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, web.WebGL2RenderingContext.FLOAT, false, 8, 0);
+
+    gl.bindBuffer(web.WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(
+      web.WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER,
+      indices.toJS,
+      web.WebGL2RenderingContext.STATIC_DRAW,
+    );
+
+    gl.bindVertexArray(null);
+    gl.bindBuffer(web.WebGL2RenderingContext.ARRAY_BUFFER, null);
+    gl.bindBuffer(web.WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER, null);
+    return (vao, vb, ib);
   }
 
   web.WebGLBuffer? _createUbo(Uint8List bytes, int bindingPoint) {
@@ -784,7 +893,7 @@ final class SlugEngineBackend {
     return combinedDelta;
   }
 
-  /// Renders a Slug frame on WebGL2 and exports a synchronous [ui.Image].
+  /// Renders a single Slug layer on WebGL2 and exports a synchronous [ui.Image].
   ui.Image? renderFrame({
     required ui.Size logicalSize,
     required double devicePixelRatio,
@@ -796,6 +905,34 @@ final class SlugEngineBackend {
     ui.Color backgroundColor = const ui.Color(0x00000000),
     Object? meshCacheKey,
     SlugGlyphMotionModifier motion = const .none(),
+    required SlugTuning tuning,
+    SlugTelemetryController? telemetry,
+  }) => renderLayers(
+    logicalSize: logicalSize,
+    devicePixelRatio: devicePixelRatio,
+    layers: [
+      SlugLayer(
+        deformer: deformer,
+        layout: layout,
+        inkColor: inkColor,
+        colorPaletteIndex: colorPaletteIndex,
+        contentOffset: contentOffset,
+        meshCacheKey: meshCacheKey,
+        motion: motion,
+      ),
+    ],
+    backgroundColor: backgroundColor,
+    tuning: tuning,
+    telemetry: telemetry,
+  );
+
+  /// Renders an ordered back-to-front stack of [SlugLayer]s in a single
+  /// front-to-back stenciled WebGL2 render pass.
+  ui.Image? renderLayers({
+    required ui.Size logicalSize,
+    required double devicePixelRatio,
+    required List<SlugLayer> layers,
+    ui.Color backgroundColor = const ui.Color(0x00000000),
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) {
@@ -821,42 +958,35 @@ final class SlugEngineBackend {
       final capturing = telemetry != null && telemetry.isCapturing;
       final timerQuery = _beginTimerQuery(capturing);
 
+      final plan = SlugRenderPlan.build(
+        layers: layers,
+        logicalSize: logicalSize,
+      );
+
       var meshBuildMs = 0.0;
-      _WebGlMesh? glMesh;
+      final subPassMeshes = List<_WebGlMesh?>.filled(
+        plan.subPasses.length,
+        null,
+      );
       final atlas = _uploadedAtlas;
-      if (layout != null && atlas != null && layout.glyphs.isNotEmpty) {
-        final key =
-            meshCacheKey ??
-            (
-              identityHashCode(layout),
-              layout.text.length,
-              layout.fontSize,
-              inkColor.toARGB32(),
-              colorPaletteIndex,
-              contentOffset.dx,
-              contentOffset.dy,
-              deformer.meshLod,
-              _atlasEpoch,
-            );
-        final cached = _lookupMesh(key, tuning.maxCachedMeshes);
-        if (cached != null) {
-          glMesh = cached;
-        } else {
-          final buildSw = Stopwatch()..start();
-          glMesh = SlugTimelineSpans.traceSync(
-            SlugTimelineSpans.buildMesh,
-            () => _buildAndCacheMesh(
-              cacheKey: key,
-              layout: layout,
-              atlas: atlas,
-              inkColor: inkColor,
-              colorPaletteIndex: colorPaletteIndex,
-              contentOffset: contentOffset,
-              maxCachedMeshes: tuning.maxCachedMeshes,
-            ),
+      if (atlas != null) {
+        for (var i = 0; i < plan.subPasses.length; i++) {
+          final sp = plan.subPasses[i];
+          final layout = sp.inkLayout;
+          if (layout == null || layout.glyphs.isEmpty) continue;
+          final (mesh, builtMs) = _resolveOrBuildMesh(
+            layout: layout,
+            atlas: atlas,
+            lod: sp.deformer.meshLod,
+            inkColor: sp.inkColor,
+            colorPaletteIndex: sp.colorPaletteIndex,
+            contentOffset: sp.contentOffset,
+            mirrorAxisX: sp.mirrorAxisX,
+            explicitCacheKey: sp.meshCacheKey,
+            maxCachedMeshes: tuning.maxCachedMeshes,
           );
-          buildSw.stop();
-          meshBuildMs = buildSw.elapsedMicroseconds / 1000.0;
+          subPassMeshes[i] = mesh;
+          meshBuildMs += builtMs;
         }
       }
 
@@ -864,9 +994,16 @@ final class SlugEngineBackend {
 
       final gl = _gl;
       var drawCallCount = 0;
+      var totalGlyphCount = 0;
+      var totalTriangleCount = 0;
 
       SlugTimelineSpans.traceSync(SlugTimelineSpans.encodePass, () {
         gl.viewport(0, 0, physW, physH);
+        // CRITICAL WebGL2 rule: restore full 0xFF stencil write mask BEFORE
+        // clearing STENCIL_BUFFER_BIT so previous frames' 0x00 mask never
+        // blocks the clear.
+        gl.stencilMask(0xFF);
+        gl.clearStencil(0);
         final bgA = backgroundColor.a;
         gl.clearColor(
           backgroundColor.r * bgA,
@@ -874,17 +1011,45 @@ final class SlugEngineBackend {
           backgroundColor.b * bgA,
           bgA,
         );
-        gl.clear(web.WebGL2RenderingContext.COLOR_BUFFER_BIT);
+        gl.clear(
+          web.WebGL2RenderingContext.COLOR_BUFFER_BIT |
+              web.WebGL2RenderingContext.STENCIL_BUFFER_BIT,
+        );
 
-        if (glMesh != null &&
-            (glMesh.hasVectorGeometry || glMesh.hasSpriteGeometry)) {
+        gl.blendFuncSeparate(
+          web.WebGL2RenderingContext.ONE,
+          web.WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA,
+          web.WebGL2RenderingContext.ONE,
+          web.WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA,
+        );
+
+        gl.activeTexture(web.WebGL2RenderingContext.TEXTURE0);
+        gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _curveTexture);
+        gl.activeTexture(web.WebGL2RenderingContext.TEXTURE1);
+        gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _bandTexture);
+        gl.activeTexture(web.WebGL2RenderingContext.TEXTURE2);
+        gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _paintTexture);
+        gl.activeTexture(web.WebGL2RenderingContext.TEXTURE3);
+        gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _spriteTexture);
+
+        for (var i = 0; i < plan.subPasses.length; i++) {
+          final sp = plan.subPasses[i];
+          final glMesh = subPassMeshes[i];
+          final hasSheet = sp.sheetColor != null && sp.sheetColor!.a > 0.001;
+          final hasMesh =
+              glMesh != null &&
+              (glMesh.hasVectorGeometry || glMesh.hasSpriteGeometry);
+          if (!hasSheet && !hasMesh) continue;
+
           SlugUniformPacking.packVertUniforms(
             data: _vertUniformData,
             offsets: VertUniformOffsets.std140,
             logicalSize: logicalSize,
             physWidth: physW,
             physHeight: physH,
-            deformer: deformer,
+            deformer: sp.deformer,
+            sheetRect: sp.sheetRect,
+            cylinderFold: sp.cylinderFold,
           );
           gl.bindBuffer(web.WebGL2RenderingContext.UNIFORM_BUFFER, _vertUbo);
           gl.bufferSubData(
@@ -893,91 +1058,128 @@ final class SlugEngineBackend {
             _vertUniformBytes.toJS,
           );
 
-          gl.enable(web.WebGL2RenderingContext.BLEND);
-          gl.blendFuncSeparate(
-            web.WebGL2RenderingContext.ONE,
-            web.WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA,
-            web.WebGL2RenderingContext.ONE,
-            web.WebGL2RenderingContext.ONE_MINUS_SRC_ALPHA,
-          );
-
-          if (glMesh.hasVectorGeometry) {
-            SlugUniformPacking.packSlugFragUniforms(
-              data: _slugFragUniformData,
-              offsets: SlugFragUniformOffsets.std140,
-              deformer: deformer,
-              tuning: tuning,
+          if (hasSheet) {
+            SlugUniformPacking.packSheetFragUniforms(
+              data: _sheetFragUniformData,
+              offsets: SheetFragUniformOffsets.std140,
+              deformer: sp.deformer,
+              sheetColor: sp.sheetColor!,
+              sheetRect: sp.sheetRect,
+              cornerRadius: sp.sheetCornerRadius,
+              borderWidth: sp.sheetBorderWidth,
+              borderColor: sp.sheetBorderColor,
+              curlShadow: sp.curlShadow,
+              curlActive: sp.curlActive,
+              layerMode: sp.layerMode,
             );
             gl.bindBuffer(
               web.WebGL2RenderingContext.UNIFORM_BUFFER,
-              _slugFragUbo,
+              _sheetFragUbo,
             );
             gl.bufferSubData(
               web.WebGL2RenderingContext.UNIFORM_BUFFER,
               0,
-              _slugFragUniformBytes.toJS,
+              _sheetFragUniformBytes.toJS,
             );
 
-            gl.activeTexture(web.WebGL2RenderingContext.TEXTURE0);
-            gl.bindTexture(
-              web.WebGL2RenderingContext.TEXTURE_2D,
-              _curveTexture,
-            );
-            gl.activeTexture(web.WebGL2RenderingContext.TEXTURE1);
-            gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _bandTexture);
-            gl.activeTexture(web.WebGL2RenderingContext.TEXTURE2);
-            gl.bindTexture(
-              web.WebGL2RenderingContext.TEXTURE_2D,
-              _paintTexture,
-            );
+            _applyStencil(sp.sheetStencil);
+            if (sp.sheetOpaque) {
+              gl.disable(web.WebGL2RenderingContext.BLEND);
+            } else {
+              gl.enable(web.WebGL2RenderingContext.BLEND);
+            }
 
-            gl.useProgram(_slugProgram);
-            gl.bindVertexArray(glMesh.vectorVao);
+            final vao = sp.sheetUsesGrid ? _gridSheetVao : _flatSheetVao;
+            final idxCount = sp.sheetUsesGrid
+                ? _gridSheetIndexCount
+                : _flatSheetIndexCount;
+
+            gl.useProgram(_sheetProgram);
+            gl.bindVertexArray(vao);
             gl.drawElements(
               web.WebGL2RenderingContext.TRIANGLES,
-              glMesh.vectorIndexCount,
-              web.WebGL2RenderingContext.UNSIGNED_INT,
+              idxCount,
+              web.WebGL2RenderingContext.UNSIGNED_SHORT,
               0,
             );
             drawCallCount++;
+            totalTriangleCount += idxCount ~/ 3;
           }
 
-          if (glMesh.hasSpriteGeometry) {
-            SlugUniformPacking.packSpriteFragUniforms(
-              data: _spriteFragUniformData,
-              offsets: SpriteFragUniformOffsets.std140,
-              deformer: deformer,
-            );
-            gl.bindBuffer(
-              web.WebGL2RenderingContext.UNIFORM_BUFFER,
-              _spriteFragUbo,
-            );
-            gl.bufferSubData(
-              web.WebGL2RenderingContext.UNIFORM_BUFFER,
-              0,
-              _spriteFragUniformBytes.toJS,
-            );
+          if (hasMesh) {
+            _applyStencil(sp.inkStencil);
+            gl.enable(web.WebGL2RenderingContext.BLEND);
+            totalGlyphCount += glMesh.glyphCount;
 
-            gl.activeTexture(web.WebGL2RenderingContext.TEXTURE3);
-            gl.bindTexture(
-              web.WebGL2RenderingContext.TEXTURE_2D,
-              _spriteTexture,
-            );
+            if (glMesh.hasVectorGeometry) {
+              SlugUniformPacking.packSlugFragUniforms(
+                data: _slugFragUniformData,
+                offsets: SlugFragUniformOffsets.std140,
+                deformer: sp.deformer,
+                tuning: tuning,
+                curlShadow: sp.curlShadow,
+                curlActive: sp.curlActive,
+                layerMode: sp.layerMode,
+              );
+              gl.bindBuffer(
+                web.WebGL2RenderingContext.UNIFORM_BUFFER,
+                _slugFragUbo,
+              );
+              gl.bufferSubData(
+                web.WebGL2RenderingContext.UNIFORM_BUFFER,
+                0,
+                _slugFragUniformBytes.toJS,
+              );
 
-            gl.useProgram(_spriteProgram);
-            gl.bindVertexArray(glMesh.spriteVao);
-            gl.drawElements(
-              web.WebGL2RenderingContext.TRIANGLES,
-              glMesh.spriteIndexCount,
-              web.WebGL2RenderingContext.UNSIGNED_INT,
-              0,
-            );
-            drawCallCount++;
+              gl.useProgram(_slugProgram);
+              gl.bindVertexArray(glMesh.vectorVao);
+              gl.drawElements(
+                web.WebGL2RenderingContext.TRIANGLES,
+                glMesh.vectorIndexCount,
+                web.WebGL2RenderingContext.UNSIGNED_INT,
+                0,
+              );
+              drawCallCount++;
+              totalTriangleCount += glMesh.vectorTriangleCount;
+            }
+
+            if (glMesh.hasSpriteGeometry) {
+              SlugUniformPacking.packSpriteFragUniforms(
+                data: _spriteFragUniformData,
+                offsets: SpriteFragUniformOffsets.std140,
+                deformer: sp.deformer,
+                curlShadow: sp.curlShadow,
+                curlActive: sp.curlActive,
+                layerMode: sp.layerMode,
+              );
+              gl.bindBuffer(
+                web.WebGL2RenderingContext.UNIFORM_BUFFER,
+                _spriteFragUbo,
+              );
+              gl.bufferSubData(
+                web.WebGL2RenderingContext.UNIFORM_BUFFER,
+                0,
+                _spriteFragUniformBytes.toJS,
+              );
+
+              gl.useProgram(_spriteProgram);
+              gl.bindVertexArray(glMesh.spriteVao);
+              gl.drawElements(
+                web.WebGL2RenderingContext.TRIANGLES,
+                glMesh.spriteIndexCount,
+                web.WebGL2RenderingContext.UNSIGNED_INT,
+                0,
+              );
+              drawCallCount++;
+              totalTriangleCount += glMesh.spriteTriangleCount;
+            }
           }
-
-          gl.bindVertexArray(null);
-          gl.useProgram(null);
         }
+
+        gl.stencilMask(0xFF);
+        gl.disable(web.WebGL2RenderingContext.STENCIL_TEST);
+        gl.bindVertexArray(null);
+        gl.useProgram(null);
       });
 
       _endTimerQuery(timerQuery);
@@ -992,8 +1194,8 @@ final class SlugEngineBackend {
             cpuEncodeMs: encodeSw.elapsedMicroseconds / 1000.0,
             gpuTimeMs: _lastObservedGpuMs,
             meshBuildMs: meshBuildMs,
-            glyphCount: glMesh?.glyphCount ?? 0,
-            triangleCount: glMesh?.totalTriangleCount ?? 0,
+            glyphCount: totalGlyphCount,
+            triangleCount: totalTriangleCount,
             drawCallCount: drawCallCount,
             framebufferWidth: physW,
             framebufferHeight: physH,
@@ -1010,12 +1212,105 @@ final class SlugEngineBackend {
     });
   }
 
+  void _applyStencil(SlugStencilState st) {
+    final gl = _gl;
+    switch (st.mode) {
+      case .none:
+        gl.disable(web.WebGL2RenderingContext.STENCIL_TEST);
+      case .stampOpaqueSheet:
+        gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
+        gl.stencilFunc(
+          st.readMask == 0
+              ? web.WebGL2RenderingContext.ALWAYS
+              : web.WebGL2RenderingContext.EQUAL,
+          st.reference,
+          st.readMask,
+        );
+        gl.stencilMask(st.writeMask);
+        gl.stencilOp(
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.REPLACE,
+        );
+      case .matchSheetBit:
+        gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
+        gl.stencilFunc(
+          web.WebGL2RenderingContext.EQUAL,
+          st.reference,
+          st.readMask,
+        );
+        gl.stencilMask(0x00);
+        gl.stencilOp(
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.KEEP,
+        );
+      case .rejectHigherOpaque:
+        gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
+        gl.stencilFunc(web.WebGL2RenderingContext.EQUAL, 0, st.readMask);
+        gl.stencilMask(0x00);
+        gl.stencilOp(
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.KEEP,
+          web.WebGL2RenderingContext.KEEP,
+        );
+    }
+  }
+
   void _ensureCanvasSize(int physW, int physH) {
     if (_fbWidth == physW && _fbHeight == physH) return;
     _canvas.width = physW;
     _canvas.height = physH;
     _fbWidth = physW;
     _fbHeight = physH;
+  }
+
+  (_WebGlMesh, double) _resolveOrBuildMesh({
+    required SlugParagraphLayout layout,
+    required SlugAtlas atlas,
+    required SlugMeshLod lod,
+    required ui.Color inkColor,
+    required int colorPaletteIndex,
+    required ui.Offset contentOffset,
+    required double? mirrorAxisX,
+    required Object? explicitCacheKey,
+    required int maxCachedMeshes,
+  }) {
+    final key = explicitCacheKey != null
+        ? (explicitCacheKey, lod, mirrorAxisX, inkColor.toARGB32(), _atlasEpoch)
+        : (
+            identityHashCode(layout),
+            layout.text.length,
+            layout.fontSize,
+            inkColor.toARGB32(),
+            colorPaletteIndex,
+            contentOffset.dx,
+            contentOffset.dy,
+            lod,
+            mirrorAxisX,
+            _atlasEpoch,
+          );
+    final cached = _lookupMesh(key, maxCachedMeshes);
+    if (cached != null) {
+      return (cached, 0.0);
+    }
+    final buildSw = Stopwatch()..start();
+    final built = SlugTimelineSpans.traceSync(
+      SlugTimelineSpans.buildMesh,
+      () => _buildAndCacheMesh(
+        cacheKey: key,
+        lod: lod,
+        layout: layout,
+        atlas: atlas,
+        inkColor: inkColor,
+        colorPaletteIndex: colorPaletteIndex,
+        contentOffset: contentOffset,
+        mirrorAxisX: mirrorAxisX,
+        maxCachedMeshes: maxCachedMeshes,
+      ),
+    );
+    buildSw.stop();
+    return (built, buildSw.elapsedMicroseconds / 1000.0);
   }
 
   _WebGlMesh? _lookupMesh(Object key, int maxCachedMeshes) {
@@ -1036,14 +1331,17 @@ final class SlugEngineBackend {
 
   _WebGlMesh _buildAndCacheMesh({
     required Object cacheKey,
+    required SlugMeshLod lod,
     required SlugParagraphLayout layout,
     required SlugAtlas atlas,
     required ui.Color inkColor,
     required int colorPaletteIndex,
     required ui.Offset contentOffset,
+    required double? mirrorAxisX,
     required int maxCachedMeshes,
   }) {
-    final built = SlugMeshBuilder.buildLod0(
+    final built = SlugMeshBuilder.build(
+      lod: lod,
       layout: layout,
       atlas: atlas,
       paintTable: _paintTable,
@@ -1051,6 +1349,7 @@ final class SlugEngineBackend {
       inkColor: inkColor,
       colorPaletteIndex: colorPaletteIndex,
       contentOffset: contentOffset,
+      mirrorAxisX: mirrorAxisX,
       colorGlyphCache: _colorGlyphCache,
     );
 
@@ -1376,6 +1675,12 @@ final class SlugEngineBackend {
         if (m.spriteVb != null) gl.deleteBuffer(m.spriteVb);
         if (m.spriteIb != null) gl.deleteBuffer(m.spriteIb);
       }
+      if (_flatSheetVao != null) gl.deleteVertexArray(_flatSheetVao);
+      if (_flatSheetVb != null) gl.deleteBuffer(_flatSheetVb);
+      if (_flatSheetIb != null) gl.deleteBuffer(_flatSheetIb);
+      if (_gridSheetVao != null) gl.deleteVertexArray(_gridSheetVao);
+      if (_gridSheetVb != null) gl.deleteBuffer(_gridSheetVb);
+      if (_gridSheetIb != null) gl.deleteBuffer(_gridSheetIb);
       if (_curveTexture != null) gl.deleteTexture(_curveTexture);
       if (_bandTexture != null) gl.deleteTexture(_bandTexture);
       if (_paintTexture != null) gl.deleteTexture(_paintTexture);
@@ -1383,11 +1688,19 @@ final class SlugEngineBackend {
       if (_vertUbo != null) gl.deleteBuffer(_vertUbo);
       if (_slugFragUbo != null) gl.deleteBuffer(_slugFragUbo);
       if (_spriteFragUbo != null) gl.deleteBuffer(_spriteFragUbo);
+      if (_sheetFragUbo != null) gl.deleteBuffer(_sheetFragUbo);
       if (_slugProgram != null) gl.deleteProgram(_slugProgram);
       if (_spriteProgram != null) gl.deleteProgram(_spriteProgram);
+      if (_sheetProgram != null) gl.deleteProgram(_sheetProgram);
     }
     _pendingTimerQuery = null;
     _meshCache.clear();
+    _flatSheetVao = null;
+    _flatSheetVb = null;
+    _flatSheetIb = null;
+    _gridSheetVao = null;
+    _gridSheetVb = null;
+    _gridSheetIb = null;
     _curveTexture = null;
     _bandTexture = null;
     _paintTexture = null;
@@ -1395,8 +1708,10 @@ final class SlugEngineBackend {
     _vertUbo = null;
     _slugFragUbo = null;
     _spriteFragUbo = null;
+    _sheetFragUbo = null;
     _slugProgram = null;
     _spriteProgram = null;
+    _sheetProgram = null;
   }
 
   void _checkNotDisposed() {

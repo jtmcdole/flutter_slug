@@ -6,12 +6,13 @@ import 'deformer.dart';
 import 'glyph_motion.dart';
 import 'slug_engine_io.dart'
     if (dart.library.js_interop) 'slug_engine_web.dart';
+import 'slug_layer.dart';
 import 'telemetry.dart';
 import 'tuning.dart';
 
 /// Core GPU rendering engine owning Slug shader pipelines, VRAM atlases, the
-/// bounded 4-slot native color ring, dynamic emoji sprite atlas, and LRU mesh
-/// cache.
+/// bounded 4-slot native color ring, hardware stencil attachment, dynamic emoji
+/// sprite atlas, and LRU mesh cache.
 ///
 /// Native platforms bind `flutter_gpu` (Impeller); Web binds a zero-PlatformView
 /// WebGL2 `OffscreenCanvas` exported synchronously via `transferToImageBitmap`.
@@ -41,6 +42,16 @@ final class SlugEngine {
   /// Number of color render-target textures currently allocated in the ring
   /// (`<= tuning.colorRingSlots` on native; `1` on Web).
   int get colorRingTextureCount => _backend.colorRingTextureCount;
+
+  /// Number of hardware depth-stencil buffers currently retained (`0` before
+  /// first render or after [dispose], `1` once allocated).
+  int get stencilTextureCount => _backend.stencilTextureCount;
+
+  /// Current physical stencil buffer width in pixels (`0` when unallocated).
+  int get stencilTextureWidth => _backend.stencilTextureWidth;
+
+  /// Current physical stencil buffer height in pixels (`0` when unallocated).
+  int get stencilTextureHeight => _backend.stencilTextureHeight;
 
   /// Number of GPU meshes currently resident in the bounded LRU mesh cache
   /// (`<= tuning.maxCachedMeshes`).
@@ -83,9 +94,9 @@ final class SlugEngine {
     colorPaletteIndex: colorPaletteIndex,
   );
 
-  /// Renders a Slug typography frame into the next color-ring slot and returns
-  /// a caller-owned [ui.Image] (which must be disposed immediately after
-  /// `Canvas.drawImageRect`).
+  /// Renders a single Slug typography layer into the next color-ring slot and
+  /// returns a caller-owned [ui.Image] (which must be disposed immediately
+  /// after `Canvas.drawImageRect`).
   ui.Image? renderFrame({
     required ui.Size logicalSize,
     required double devicePixelRatio,
@@ -110,6 +121,31 @@ final class SlugEngine {
     backgroundColor: backgroundColor,
     meshCacheKey: meshCacheKey,
     motion: motion,
+    tuning: tuning ?? this.tuning,
+    telemetry: telemetry,
+  );
+
+  /// Renders an ordered back-to-front stack of [SlugLayer] surfaces in a single
+  /// front-to-back stenciled GPU render pass.
+  ///
+  /// Opaque sheets (`SlugLayer.sheetColor` with full alpha) stamp disjoint
+  /// hardware stencil bits from topmost to bottommost so occluded background
+  /// pixels never execute `slug_text.frag`'s 16-band curve loops.
+  ///
+  /// Callers own the returned [ui.Image] handle and must dispose it immediately
+  /// after `Canvas.drawImageRect`.
+  ui.Image? renderLayers({
+    required ui.Size logicalSize,
+    required double devicePixelRatio,
+    required List<SlugLayer> layers,
+    ui.Color backgroundColor = const ui.Color(0x00000000),
+    SlugTuning? tuning,
+    SlugTelemetryController? telemetry,
+  }) => _backend.renderLayers(
+    logicalSize: logicalSize,
+    devicePixelRatio: devicePixelRatio,
+    layers: layers,
+    backgroundColor: backgroundColor,
     tuning: tuning ?? this.tuning,
     telemetry: telemetry,
   );

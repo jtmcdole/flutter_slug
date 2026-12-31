@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -6,7 +7,7 @@ import 'package:vector_math/vector_math_64.dart' show Matrix4;
 import 'deformer.dart';
 import 'tuning.dart';
 
-/// Byte offsets of `VertUniforms` (`std140` layout = 112 bytes).
+/// Byte offsets of `VertUniforms` (`std140` layout = 144 bytes).
 final class VertUniformOffsets {
   /// Creates reflected or `std140` byte offsets for `VertUniforms`.
   const VertUniformOffsets({
@@ -15,15 +16,19 @@ final class VertUniformOffsets {
     required this.viewportAndFb,
     required this.deformerHeader,
     required this.deformerParams,
+    required this.deformerExtra,
+    required this.sheetRect,
   });
 
   /// Canonical GLSL `std140` offsets used by WebGL2 and as reflection fallback.
   static const VertUniformOffsets std140 = VertUniformOffsets(
-    totalSize: 112,
+    totalSize: 144,
     planarTransform: 0,
     viewportAndFb: 64,
     deformerHeader: 80,
     deformerParams: 96,
+    deformerExtra: 112,
+    sheetRect: 128,
   );
 
   /// Total byte size of the `VertUniforms` struct.
@@ -40,20 +45,30 @@ final class VertUniformOffsets {
 
   /// Byte offset of `vec4 u_deformerParams`.
   final int deformerParams;
+
+  /// Byte offset of `vec4 u_deformerExtra`.
+  final int deformerExtra;
+
+  /// Byte offset of `vec4 u_sheetRect`.
+  final int sheetRect;
 }
 
-/// Byte offsets of `SlugFragUniforms` (`std140` layout = 16 bytes).
+/// Byte offsets of `SlugFragUniforms` (`std140` layout = 48 bytes).
 final class SlugFragUniformOffsets {
   /// Creates reflected or `std140` byte offsets for `SlugFragUniforms`.
   const SlugFragUniformOffsets({
     required this.totalSize,
     required this.renderParams,
+    required this.curlGeom,
+    required this.curlParams,
   });
 
   /// Canonical GLSL `std140` offsets.
   static const SlugFragUniformOffsets std140 = SlugFragUniformOffsets(
-    totalSize: 16,
+    totalSize: 48,
     renderParams: 0,
+    curlGeom: 16,
+    curlParams: 32,
   );
 
   /// Total byte size of `SlugFragUniforms`.
@@ -61,20 +76,30 @@ final class SlugFragUniformOffsets {
 
   /// Byte offset of `vec4 u_renderParams`.
   final int renderParams;
+
+  /// Byte offset of `vec4 u_curlGeom`.
+  final int curlGeom;
+
+  /// Byte offset of `vec4 u_curlParams`.
+  final int curlParams;
 }
 
-/// Byte offsets of `SpriteFragUniforms` (`std140` layout = 16 bytes).
+/// Byte offsets of `SpriteFragUniforms` (`std140` layout = 48 bytes).
 final class SpriteFragUniformOffsets {
   /// Creates reflected or `std140` byte offsets for `SpriteFragUniforms`.
   const SpriteFragUniformOffsets({
     required this.totalSize,
     required this.spriteParams,
+    required this.curlGeom,
+    required this.curlParams,
   });
 
   /// Canonical GLSL `std140` offsets.
   static const SpriteFragUniformOffsets std140 = SpriteFragUniformOffsets(
-    totalSize: 16,
+    totalSize: 48,
     spriteParams: 0,
+    curlGeom: 16,
+    curlParams: 32,
   );
 
   /// Total byte size of `SpriteFragUniforms`.
@@ -82,11 +107,113 @@ final class SpriteFragUniformOffsets {
 
   /// Byte offset of `vec4 u_spriteParams`.
   final int spriteParams;
+
+  /// Byte offset of `vec4 u_curlGeom`.
+  final int curlGeom;
+
+  /// Byte offset of `vec4 u_curlParams`.
+  final int curlParams;
 }
 
-/// Shared uniform packing and deformer reflection helpers for IO and Web.
+/// Byte offsets of `SheetFragUniforms` (`std140` layout = 96 bytes).
+final class SheetFragUniformOffsets {
+  /// Creates reflected or `std140` byte offsets for `SheetFragUniforms`.
+  const SheetFragUniformOffsets({
+    required this.totalSize,
+    required this.sheetColor,
+    required this.borderColor,
+    required this.sheetRect,
+    required this.sheetStyle,
+    required this.curlGeom,
+    required this.curlParams,
+  });
+
+  /// Canonical GLSL `std140` offsets.
+  static const SheetFragUniformOffsets std140 = SheetFragUniformOffsets(
+    totalSize: 96,
+    sheetColor: 0,
+    borderColor: 16,
+    sheetRect: 32,
+    sheetStyle: 48,
+    curlGeom: 64,
+    curlParams: 80,
+  );
+
+  /// Total byte size of `SheetFragUniforms`.
+  final int totalSize;
+
+  /// Byte offset of `vec4 u_sheetColor`.
+  final int sheetColor;
+
+  /// Byte offset of `vec4 u_borderColor`.
+  final int borderColor;
+
+  /// Byte offset of `vec4 u_sheetRect`.
+  final int sheetRect;
+
+  /// Byte offset of `vec4 u_sheetStyle`.
+  final int sheetStyle;
+
+  /// Byte offset of `vec4 u_curlGeom`.
+  final int curlGeom;
+
+  /// Byte offset of `vec4 u_curlParams`.
+  final int curlParams;
+}
+
+/// Resolved per-frame cylindrical fold geometry shared across IO and Web.
+final class ResolvedCylinderFold {
+  /// Creates a resolved cylinder fold descriptor.
+  const ResolvedCylinderFold({
+    required this.foldOriginX,
+    required this.foldOriginY,
+    required this.dirX,
+    required this.dirY,
+    required this.radius,
+    required this.maxCurlS,
+    required this.isActive,
+  });
+
+  /// Inactive zero-curl fold descriptor.
+  static const ResolvedCylinderFold inactive = ResolvedCylinderFold(
+    foldOriginX: 0.0,
+    foldOriginY: 0.0,
+    dirX: 1.0,
+    dirY: 0.0,
+    radius: 56.0,
+    maxCurlS: 0.0,
+    isActive: false,
+  );
+
+  /// Fold axis origin X in logical pixels.
+  final double foldOriginX;
+
+  /// Fold axis origin Y in logical pixels.
+  final double foldOriginY;
+
+  /// Unit fold travel direction X.
+  final double dirX;
+
+  /// Unit fold travel direction Y.
+  final double dirY;
+
+  /// Effective cylinder radius in logical pixels (`>= 1.0`).
+  final double radius;
+
+  /// Maximum positive signed fold distance `s` across the sheet domain.
+  final double maxCurlS;
+
+  /// Whether cylindrical deformation and horizon splitting are active.
+  final bool isActive;
+}
+
+/// Shared uniform packing and deformer geometry helpers for IO and Web.
 abstract final class SlugUniformPacking {
   static final Matrix4 _identityMatrix = Matrix4.identity();
+
+  /// Z elevation multiplier applied to `SlugWaveRibbonDeformer` amplitudes so
+  /// analytic wave normals and subtle Z-foreshortening read clearly in 3D.
+  static const double waveZMultiplier = 2.0;
 
   /// Returns the GLSL `u_deformerHeader.x` discriminator for [deformer].
   static double deformerKind(SlugDeformer deformer) => switch (deformer) {
@@ -100,8 +227,166 @@ abstract final class SlugUniformPacking {
   /// Returns the specular highlight intensity (`0.0..1.0`) for [deformer].
   static double specularIntensity(SlugDeformer deformer) => switch (deformer) {
     SlugPlanar3DDeformer(:final specularIntensity) => specularIntensity,
-    _ => 0.0,
+    SlugCurvedSurfaceDeformer() => 0.22,
+    SlugWaveRibbonDeformer() => 0.28,
+    SlugFlatDeformer() || SlugCylinderFoldDeformer() => 0.0,
   };
+
+  /// Returns the diffuse normal-shading blend factor (`0.0..1.0`) for [deformer].
+  static double shadingStrength(SlugDeformer deformer) => switch (deformer) {
+    SlugPlanar3DDeformer(:final specularIntensity) => specularIntensity,
+    SlugCurvedSurfaceDeformer() => 0.55,
+    SlugWaveRibbonDeformer() => 0.78,
+    SlugFlatDeformer() || SlugCylinderFoldDeformer() => 0.0,
+  };
+
+  /// Resolves [deformer] fold origin, unit direction, and curl extent across
+  /// [domainRect].
+  static ResolvedCylinderFold resolveCylinderFold(
+    SlugCylinderFoldDeformer deformer,
+    ui.Rect domainRect,
+  ) {
+    final radius = math.max(deformer.radius, 1.0);
+    final cosA = math.cos(deformer.angleRadians);
+    final sinA = math.sin(deformer.angleRadians);
+    final double dirX;
+    final double dirY;
+    if (deformer.reverseDirection) {
+      if (cosA.abs() < 1e-6) {
+        dirX = cosA;
+        dirY = -sinA;
+      } else {
+        dirX = -cosA;
+        dirY = sinA;
+      }
+    } else {
+      dirX = cosA;
+      dirY = sinA;
+    }
+
+    final l = domainRect.left;
+    final t = domainRect.top;
+    final r = domainRect.right;
+    final b = domainRect.bottom;
+
+    final p0 = l * dirX + t * dirY;
+    final p1 = r * dirX + t * dirY;
+    final p2 = l * dirX + b * dirY;
+    final p3 = r * dirX + b * dirY;
+    final projMin = math.min(math.min(p0, p1), math.min(p2, p3));
+    final projMax = math.max(math.max(p0, p1), math.max(p2, p3));
+
+    final double originX;
+    final double originY;
+    final double originProj;
+    final bool isActive;
+
+    if (deformer.foldOrigin case final explicit?) {
+      originX = explicit.dx;
+      originY = explicit.dy;
+      originProj = originX * dirX + originY * dirY;
+      isActive = (projMax - originProj) > 0.0005;
+    } else {
+      final prog = deformer.progress.clamp(0.0, 1.0);
+      isActive = prog > 0.0005;
+      final span = projMax - projMin;
+      final endProj = projMin - span * 0.10;
+      originProj = projMax + (endProj - projMax) * prog;
+      final cx = (l + r) * 0.5;
+      final cy = (t + b) * 0.5;
+      final midProj = cx * dirX + cy * dirY;
+      final shift = originProj - midProj;
+      originX = cx + shift * dirX;
+      originY = cy + shift * dirY;
+    }
+
+    final maxCurlS = math.max(0.0, projMax - originProj);
+    return ResolvedCylinderFold(
+      foldOriginX: originX,
+      foldOriginY: originY,
+      dirX: dirX,
+      dirY: dirY,
+      radius: radius,
+      maxCurlS: isActive ? maxCurlS : 0.0,
+      isActive: isActive,
+    );
+  }
+
+  /// Derives a subtly warmed/shaded verso sheet color from [front].
+  static ui.Color defaultBackSheetColor(ui.Color front) {
+    return ui.Color.from(
+      alpha: front.a,
+      red: (front.r * 0.96).clamp(0.0, 1.0),
+      green: (front.g * 0.95).clamp(0.0, 1.0),
+      blue: (front.b * 0.93).clamp(0.0, 1.0),
+    );
+  }
+
+  /// Derives a subtle contrasting sheet border color from [sheet].
+  static ui.Color defaultBorderColor(ui.Color sheet) {
+    final luma = 0.2126 * sheet.r + 0.7152 * sheet.g + 0.0722 * sheet.b;
+    if (luma > 0.5) {
+      return ui.Color.from(
+        alpha: 0.45,
+        red: (sheet.r * 0.72).clamp(0.0, 1.0),
+        green: (sheet.g * 0.70).clamp(0.0, 1.0),
+        blue: (sheet.b * 0.66).clamp(0.0, 1.0),
+      );
+    }
+    return ui.Color.from(
+      alpha: 0.55,
+      red: (sheet.r + (1.0 - sheet.r) * 0.35).clamp(0.0, 1.0),
+      green: (sheet.g + (1.0 - sheet.g) * 0.35).clamp(0.0, 1.0),
+      blue: (sheet.b + (1.0 - sheet.b) * 0.40).clamp(0.0, 1.0),
+    );
+  }
+
+  /// Computes perspective camera distance for [deformer] over [sheetRect].
+  static double cameraDistance(SlugDeformer deformer, ui.Rect sheetRect) {
+    return switch (deformer) {
+      SlugFlatDeformer() || SlugPlanar3DDeformer() => 1800.0,
+      SlugCylinderFoldDeformer(:final radius) => math.max(1800.0, radius * 8.0),
+      SlugCurvedSurfaceDeformer(
+        :final radius,
+        :final arcRadians,
+        :final verticalCurvature,
+        :final depthOffset,
+      ) =>
+        _curvedPanelCamDist(
+          radius: radius,
+          arcRadians: arcRadians,
+          verticalCurvature: verticalCurvature,
+          depthOffset: depthOffset,
+          sheetRect: sheetRect,
+        ),
+      SlugWaveRibbonDeformer(:final amplitude) => math.max(
+        1400.0,
+        amplitude.abs() * waveZMultiplier + 300.0,
+      ),
+    };
+  }
+
+  static double _curvedPanelCamDist({
+    required double radius,
+    required double arcRadians,
+    required double verticalCurvature,
+    required double depthOffset,
+    required ui.Rect sheetRect,
+  }) {
+    final absArcX = arcRadians.abs();
+    final maxZx = absArcX > 1e-4
+        ? (math.max(sheetRect.width, 1.0) / absArcX) *
+              (1.0 - math.cos(absArcX * 0.5))
+        : 0.0;
+    final arcY = (verticalCurvature * 2.5).clamp(-math.pi, math.pi);
+    final absArcY = arcY.abs();
+    final maxZy = absArcY > 1e-4
+        ? (math.max(sheetRect.height, 1.0) / absArcY) *
+              (1.0 - math.cos(absArcY * 0.5))
+        : 0.0;
+    final maxZ = depthOffset + maxZx + maxZy;
+    return math.max(radius * 2.8, math.max(maxZ + 260.0, 500.0));
+  }
 
   /// Packs `VertUniforms` in little-endian float32.
   static void packVertUniforms({
@@ -111,7 +396,10 @@ abstract final class SlugUniformPacking {
     required int physWidth,
     required int physHeight,
     required SlugDeformer deformer,
+    ui.Rect? sheetRect,
+    ResolvedCylinderFold? cylinderFold,
   }) {
+    final rect = sheetRect ?? (ui.Offset.zero & logicalSize);
     final matrix = switch (deformer) {
       SlugPlanar3DDeformer(:final transform) => transform,
       _ => _identityMatrix,
@@ -135,23 +423,28 @@ abstract final class SlugUniformPacking {
       offsets.deformerHeader,
       deformerKind(deformer),
       specularIntensity(deformer),
-      0.0,
-      0.0,
+      waveZMultiplier,
+      cameraDistance(deformer, rect),
     );
 
     switch (deformer) {
-      case SlugCylinderFoldDeformer(
-        :final radius,
-        :final angleRadians,
-        :final progress,
-      ):
+      case final SlugCylinderFoldDeformer cyl:
+        final fold = cylinderFold ?? resolveCylinderFold(cyl, rect);
         _writeVec4(
           data,
           offsets.deformerParams,
-          radius,
-          angleRadians,
-          progress,
+          fold.radius,
+          fold.isActive ? 1.0 : 0.0,
+          fold.maxCurlS,
           0.0,
+        );
+        _writeVec4(
+          data,
+          offsets.deformerExtra,
+          fold.foldOriginX,
+          fold.foldOriginY,
+          fold.dirX,
+          fold.dirY,
         );
       case SlugCurvedSurfaceDeformer(
         :final radius,
@@ -167,6 +460,7 @@ abstract final class SlugUniformPacking {
           verticalCurvature,
           depthOffset,
         );
+        _writeVec4(data, offsets.deformerExtra, 0.0, 0.0, 0.0, 0.0);
       case SlugWaveRibbonDeformer(
         :final amplitude,
         :final wavelength,
@@ -181,9 +475,20 @@ abstract final class SlugUniformPacking {
           phase,
           angleRadians,
         );
+        _writeVec4(data, offsets.deformerExtra, 0.0, 0.0, 0.0, 0.0);
       case SlugFlatDeformer() || SlugPlanar3DDeformer():
         _writeVec4(data, offsets.deformerParams, 0.0, 0.0, 0.0, 0.0);
+        _writeVec4(data, offsets.deformerExtra, 0.0, 0.0, 0.0, 0.0);
     }
+
+    _writeVec4(
+      data,
+      offsets.sheetRect,
+      rect.left,
+      rect.top,
+      rect.width,
+      rect.height,
+    );
   }
 
   /// Packs `SlugFragUniforms` in little-endian float32.
@@ -192,14 +497,34 @@ abstract final class SlugUniformPacking {
     required SlugFragUniformOffsets offsets,
     required SlugDeformer deformer,
     required SlugTuning tuning,
+    ResolvedCylinderFold? curlShadow,
+    double curlActive = 0.0,
+    double layerMode = 0.0,
   }) {
+    final shadow = curlShadow ?? ResolvedCylinderFold.inactive;
     _writeVec4(
       data,
       offsets.renderParams,
       tuning.opticalStemBoost ? 1.0 : 0.0,
       specularIntensity(deformer),
       tuning.debugOverlay.index.toDouble(),
-      0.0,
+      shadingStrength(deformer),
+    );
+    _writeVec4(
+      data,
+      offsets.curlGeom,
+      shadow.foldOriginX,
+      shadow.foldOriginY,
+      shadow.dirX,
+      shadow.dirY,
+    );
+    _writeVec4(
+      data,
+      offsets.curlParams,
+      shadow.radius,
+      curlActive,
+      layerMode,
+      shadow.maxCurlS,
     );
   }
 
@@ -208,14 +533,103 @@ abstract final class SlugUniformPacking {
     required ByteData data,
     required SpriteFragUniformOffsets offsets,
     required SlugDeformer deformer,
+    ResolvedCylinderFold? curlShadow,
+    double curlActive = 0.0,
+    double layerMode = 0.0,
   }) {
+    final shadow = curlShadow ?? ResolvedCylinderFold.inactive;
     _writeVec4(
       data,
       offsets.spriteParams,
       specularIntensity(deformer),
+      shadingStrength(deformer),
       0.0,
       0.0,
-      0.0,
+    );
+    _writeVec4(
+      data,
+      offsets.curlGeom,
+      shadow.foldOriginX,
+      shadow.foldOriginY,
+      shadow.dirX,
+      shadow.dirY,
+    );
+    _writeVec4(
+      data,
+      offsets.curlParams,
+      shadow.radius,
+      curlActive,
+      layerMode,
+      shadow.maxCurlS,
+    );
+  }
+
+  /// Packs `SheetFragUniforms` in little-endian float32.
+  static void packSheetFragUniforms({
+    required ByteData data,
+    required SheetFragUniformOffsets offsets,
+    required SlugDeformer deformer,
+    required ui.Color sheetColor,
+    required ui.Rect sheetRect,
+    required double cornerRadius,
+    required double borderWidth,
+    ui.Color? borderColor,
+    ResolvedCylinderFold? curlShadow,
+    double curlActive = 0.0,
+    double layerMode = 0.0,
+  }) {
+    final shadow = curlShadow ?? ResolvedCylinderFold.inactive;
+    final resolvedBorder = borderWidth > 0.0
+        ? (borderColor ?? defaultBorderColor(sheetColor))
+        : const ui.Color(0x00000000);
+
+    _writeVec4(
+      data,
+      offsets.sheetColor,
+      sheetColor.r,
+      sheetColor.g,
+      sheetColor.b,
+      sheetColor.a,
+    );
+    _writeVec4(
+      data,
+      offsets.borderColor,
+      resolvedBorder.r,
+      resolvedBorder.g,
+      resolvedBorder.b,
+      resolvedBorder.a,
+    );
+    _writeVec4(
+      data,
+      offsets.sheetRect,
+      sheetRect.left,
+      sheetRect.top,
+      sheetRect.width,
+      sheetRect.height,
+    );
+    _writeVec4(
+      data,
+      offsets.sheetStyle,
+      cornerRadius,
+      borderWidth,
+      shadingStrength(deformer),
+      specularIntensity(deformer),
+    );
+    _writeVec4(
+      data,
+      offsets.curlGeom,
+      shadow.foldOriginX,
+      shadow.foldOriginY,
+      shadow.dirX,
+      shadow.dirY,
+    );
+    _writeVec4(
+      data,
+      offsets.curlParams,
+      shadow.radius,
+      curlActive,
+      layerMode,
+      shadow.maxCurlS,
     );
   }
 

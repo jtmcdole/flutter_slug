@@ -53,6 +53,12 @@ flutter:
     - path: shaders/emoji_sprite.frag
       platforms:
         - web
+    - path: shaders/sheet_surface.vert
+      platforms:
+        - web
+    - path: shaders/sheet_surface.frag
+      platforms:
+        - web
     - path: assets/wasm/harfbuzz.wasm
       platforms:
         - web

@@ -14,5 +14,13 @@
   "EmojiSpriteFragment": {
     "type": "fragment",
     "file": "shaders/emoji_sprite.frag"
+  },
+  "SheetSurfaceVertex": {
+    "type": "vertex",
+    "file": "shaders/sheet_surface.vert"
+  },
+  "SheetSurfaceFragment": {
+    "type": "fragment",
+    "file": "shaders/sheet_surface.frag"
   }
 }
