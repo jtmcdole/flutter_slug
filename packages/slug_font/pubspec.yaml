@@ -1,0 +1,19 @@
+name: slug_font
+description: >-
+  Pure Dart OpenType shaping, outline extraction, and Lengyel Slug atlas
+  packing backed by HarfBuzz (FFI on IO, Wasm on Web).
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  ffi: ^2.2.0
+  harfbuzz_ffi: ^0.5.1
+  meta: ^1.16.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

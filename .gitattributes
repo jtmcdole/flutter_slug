@@ -1,0 +1,11 @@
+# Enforce Unix LF line endings across all text files.
+* text=auto eol=lf
+
+# Binary assets.
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.wasm binary
+*.shaderbundle binary

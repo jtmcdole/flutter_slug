@@ -1,0 +1,20 @@
+# Dart & Flutter build artifacts
+.dart_tool/
+.packages
+build/
+coverage/
+doc/api/
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Golden test failure outputs
+**/test/failures/
+
+# Native build caches & OS noise
+.DS_Store
+Thumbs.db
+*.log
+*.binpb

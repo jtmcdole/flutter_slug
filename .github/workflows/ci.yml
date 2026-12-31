@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Analyze, Unit Tests, Linux Impeller & Chrome Wasm Goldens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Vulkan (Lavapipe), Xvfb, and native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            libgl1 \
+            libgtk-3-0 \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            ninja-build \
+            pkg-config \
+            vulkan-tools \
+            xvfb
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+
+      - name: Resolve Dart Pub Workspace dependencies
+        run: flutter pub get
+
+      - name: Verify Unix LF line endings
+        run: |
+          if grep -rnIl $'\r' --exclude-dir=.git --exclude-dir=.dart_tool --exclude-dir=build \
+            --exclude='*.ttf' --exclude='*.png' --exclude='*.wasm' .; then
+            echo "CRLF line endings detected. Convert all text files to Unix LF."
+            exit 1
+          fi
+
+      - name: Run static analysis across workspace
+        run: dart analyze
+
+      - name: Run slug_font VM & HarfBuzz FFI unit tests
+        working-directory: packages/slug_font
+        run: dart test
+
+      - name: Run slug_font Chrome Dart2Wasm unit tests
+        working-directory: packages/slug_font
+        run: dart test -p chrome --compiler dart2wasm
+
+      - name: Run flutter_slug unit & golden tests on Linux Impeller (Lavapipe)
+        working-directory: packages/flutter_slug
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a flutter test --enable-impeller
+
+      - name: Run flutter_slug unit & golden tests on Chrome Wasm
+        working-directory: packages/flutter_slug
+        run: flutter test --platform chrome --wasm
+
+      - name: Run gallery_bench smoke tests and Wasm build check
+        working-directory: apps/gallery_bench
+        run: |
+          flutter test
+          flutter build web --wasm
+
+      - name: Upload golden diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures-ubuntu-24.04
+          path: packages/flutter_slug/test/failures/**
+          if-no-files-found: ignore
