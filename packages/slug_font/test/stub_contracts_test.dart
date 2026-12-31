@@ -48,66 +48,54 @@ final class _FakeFontFace implements SlugFontFace {
 }
 
 void main() {
-  test('Step 1 stubs throw UnimplementedError("Step 1")', () {
-    final step1Matcher = throwsA(
-      isA<UnimplementedError>().having((e) => e.message, 'message', 'Step 1'),
+  test('validates arguments and empty-glyph behavior across Step 1 APIs', () {
+    expect(
+      () => SlugFontFace.loadFromBytes(Uint8List(0)),
+      throwsArgumentError,
     );
-
-    expect(() => SlugFontFace.loadFromBytes(Uint8List(4)), step1Matcher);
 
     final face = _FakeFontFace(1);
     final baker = SlugAtlasBaker();
     expect(baker.bandCount, equals(kSlugDefaultBandCount));
     expect(() => SlugAtlasBaker(bandCount: 0), throwsArgumentError);
     expect(() => SlugAtlasBaker(bandCount: 65), throwsArgumentError);
-    expect(() => baker.bake(face, const [1, 2]), step1Matcher);
-    expect(
-      () => baker.bakeMultiFace([
-        (font: face, glyphIds: const [1, 2]),
-      ]),
-      step1Matcher,
-    );
+    expect(() => SlugAtlasAccumulator(bandCount: 0), throwsArgumentError);
+    expect(() => SlugAtlasAccumulator(bandCount: 65), throwsArgumentError);
 
     final accumulator = baker.createAccumulator();
-    expect(accumulator.bandCount, equals(kSlugDefaultBandCount));
-    expect(() => SlugAtlasAccumulator(bandCount: 0), throwsArgumentError);
-    expect(() => accumulator.contains(SlugGlyphKey(1, 1)), step1Matcher);
-    expect(() => accumulator.append(face, const [1, 2]), step1Matcher);
-    expect(() => accumulator.snapshot(), step1Matcher);
+    expect(accumulator.contains(SlugGlyphKey(1, 1)), isFalse);
 
-    final emptyAtlas = SlugAtlas(
-      glyphs: const {},
-      curveData: Float32List(kSlugAtlasWidth * 4),
-      curveTexWidth: kSlugAtlasWidth,
-      curveTexHeight: 1,
-      bandData: Uint8List(kSlugAtlasWidth * 4),
-      bandTexWidth: kSlugAtlasWidth,
-      bandTexHeight: 1,
-      totalCurves: 0,
-      bandCount: kSlugDefaultBandCount,
-    );
-    const entry = SlugGlyphEntry(
-      key: SlugGlyphKey.raw(1, 7),
-      minX: 0,
-      minY: 0,
-      maxX: 1,
-      maxY: 1,
-      bandOriginX: 0,
-      bandOriginY: 0,
-      bandCount: 16,
-      bandScaleX: 16,
-      bandScaleY: 16,
-      bandOffsetX: 0,
-      bandOffsetY: 0,
-      curveCount: 0,
-    );
-    expect(entry.faceId, equals(1));
-    expect(entry.glyphId, equals(7));
+    final delta1 = accumulator.append(face, const [1, 2]);
+    expect(delta1.addedKeys, equals([SlugGlyphKey(1, 1), SlugGlyphKey(1, 2)]));
+    expect(delta1.dirtyCurveRowCount, equals(0));
+    expect(delta1.dirtyBandRowCount, equals(0));
+    expect(accumulator.contains(SlugGlyphKey(1, 1)), isTrue);
 
-    final evaluator = SlugCpuEvaluator(emptyAtlas);
+    // Repeating already-baked keys returns SlugAtlasDelta.empty.
+    final delta2 = accumulator.append(face, const [1, 2]);
+    expect(delta2, equals(SlugAtlasDelta.empty));
+
+    final atlas = accumulator.snapshot();
+    expect(atlas.glyphCount, equals(2));
+    expect(atlas.totalCurves, equals(0));
+    expect(atlas.curveTexWidth, equals(kSlugAtlasWidth));
+    expect(atlas.bandTexWidth, equals(kSlugAtlasWidth));
+
+    final entry = atlas.glyphs[SlugGlyphKey(1, 1)]!;
+    expect(entry.isEmpty, isTrue);
+
+    final evaluator = SlugCpuEvaluator(atlas);
+    final grid = evaluator.rasterizeGlyph(entry, width: 8, height: 8);
+    expect(grid, hasLength(8));
+    expect(grid.first, hasLength(8));
+    expect(grid[4][4], equals(0.0));
     expect(
-      () => evaluator.rasterizeGlyph(entry, width: 16, height: 16),
-      step1Matcher,
+      () => evaluator.rasterizeGlyph(entry, width: 0, height: 8),
+      throwsArgumentError,
+    );
+    expect(
+      () => evaluator.rasterizeGlyph(entry, width: 8, height: 0),
+      throwsArgumentError,
     );
   });
 

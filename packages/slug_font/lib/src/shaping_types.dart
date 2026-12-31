@@ -116,7 +116,9 @@ final class SlugShapedGlyph {
   /// Font-specific glyph index (`hb_glyph_info_t.codepoint`).
   final int glyphId;
 
-  /// Source UTF-8 byte cluster offset (`hb_glyph_info_t.cluster`).
+  /// Source Dart UTF-16 code-unit cluster offset (converted from HarfBuzz UTF-8
+  /// `hb_glyph_info_t.cluster` offsets so surrogate pairs and non-ASCII text
+  /// align directly with Dart `String` indexing across IO and Web).
   final int cluster;
 
   /// Horizontal pen advance in em units.

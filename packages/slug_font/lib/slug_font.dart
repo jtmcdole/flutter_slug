@@ -15,3 +15,4 @@ export 'src/slug_cpu_evaluator.dart';
 export 'src/slug_font_chain.dart';
 export 'src/slug_font_face.dart';
 export 'src/slug_glyph_key.dart';
+export 'src/slug_text_layout.dart';

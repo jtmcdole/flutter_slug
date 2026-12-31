@@ -1,0 +1,300 @@
+import 'package:slug_font/slug_font.dart';
+import 'package:test/test.dart';
+
+import 'test_font_loader.dart';
+
+bool _containsPaintOfType<T extends SlugColrV1Paint>(
+  List<SlugColrV1Paint> paints,
+) {
+  for (final p in paints) {
+    if (p is T) return true;
+    if (p is SlugColrV1CompositePaint) {
+      if (_containsPaintOfType<T>([p.backdrop, p.source])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void main() {
+  group('Color emoji decoding and SlugFontChain fallback routing', () {
+    test(
+      'routes "Spade — 🔥 🚀 !==" across EBGaramond -> FiraCode -> Emoji '
+      'with exact surrogate-pair UTF-16 clusters',
+      () async {
+        final ebBytes = await loadTestFontBytes('EBGaramond.ttf');
+        final firaBytes = await loadTestFontBytes(
+          'FiraCode-VariableFont_wght.ttf',
+        );
+        final twemojiBytes = await loadTestFontBytes(
+          'TwemojiMozilla-COLRv0-subset.ttf',
+        );
+
+        final eb = await SlugFontFace.loadFromBytes(ebBytes);
+        final fira = await SlugFontFace.loadFromBytes(firaBytes);
+        final twemoji = await SlugFontFace.loadFromBytes(twemojiBytes);
+        addTearDown(() {
+          eb.dispose();
+          fira.dispose();
+          twemoji.dispose();
+        });
+
+        final chain = SlugFontChain(primary: eb, fallbacks: [fira, twemoji]);
+        const sample = 'Spade — 🔥 🚀 !==';
+        // UTF-16 indices:
+        // 'Spade — ' = 0..8
+        // '🔥'        = 8..10 (surrogate pair)
+        // ' '         = 10..11
+        // '🚀'        = 11..13 (surrogate pair)
+        // ' !=='      = 13..17
+        final runs = chain.itemize(sample);
+        expect(runs, hasLength(5));
+        expect(runs[0].face.faceId, equals(eb.faceId));
+        expect(runs[0].text, equals('Spade — '));
+        expect(runs[1].face.faceId, equals(twemoji.faceId));
+        expect(runs[1].text, equals('🔥'));
+        expect(runs[1].utf16Start, equals(8));
+        expect(runs[1].utf16End, equals(10));
+        expect(runs[2].face.faceId, equals(eb.faceId));
+        expect(runs[2].text, equals(' '));
+        expect(runs[3].face.faceId, equals(twemoji.faceId));
+        expect(runs[3].text, equals('🚀'));
+        expect(runs[3].utf16Start, equals(11));
+        expect(runs[3].utf16End, equals(13));
+        expect(runs[4].face.faceId, equals(eb.faceId));
+        expect(runs[4].text, equals(' !=='));
+
+        final layout = SlugTextLayout.layout(
+          text: sample,
+          fontChain: chain,
+          fontSize: 24.0,
+        );
+
+        final fireCluster = layout.clusters.firstWhere(
+          (c) => c.utf16Start == 8,
+        );
+        expect(fireCluster.utf16End, equals(10));
+        expect(fireCluster.ligatureComponentCount, equals(1));
+
+        final rocketCluster = layout.clusters.firstWhere(
+          (c) => c.utf16Start == 11,
+        );
+        expect(rocketCluster.utf16End, equals(13));
+        expect(rocketCluster.ligatureComponentCount, equals(1));
+
+        // Requesting a caret inside the surrogate pair snaps safely to offset 8.
+        final snapped = layout.caretForOffset(9);
+        expect(snapped.utf16Offset, equals(8));
+        expect(snapped.x, closeTo(fireCluster.minX, 1e-6));
+
+        // Trailing '!==' aligns right after '🚀 ' at UTF-16 offset 14.
+        final exclamCluster = layout.clusters.firstWhere(
+          (c) => c.utf16Start == 14,
+        );
+        expect(exclamCluster.utf16End, equals(15));
+      },
+    );
+
+    test(
+      'keeps Variation Selectors, skin-tone modifiers, and ZWJ sequences '
+      'intact when routing to color emoji fallback faces',
+      () async {
+        final ebBytes = await loadTestFontBytes('EBGaramond.ttf');
+        final notoV1Bytes = await loadTestFontBytes(
+          'NotoColorEmoji-COLRv1-subset.ttf',
+        );
+
+        final eb = await SlugFontFace.loadFromBytes(ebBytes);
+        final notoV1 = await SlugFontFace.loadFromBytes(notoV1Bytes);
+        addTearDown(() {
+          eb.dispose();
+          notoV1.dispose();
+        });
+
+        // NotoColorEmoji-COLRv1 explicitly supports UVS (0x2764 + 0xFE0F).
+        expect(notoV1.hasGlyph(0x2764, variationSelector: 0xFE0F), isTrue);
+
+        final chain = SlugFontChain(primary: eb, fallbacks: [notoV1]);
+
+        // Variation selector U+FE0F keeps '❤️' together and routes to emoji face.
+        final heartRuns = chain.itemize('A❤️B');
+        expect(heartRuns, hasLength(3));
+        expect(heartRuns[0].face.faceId, equals(eb.faceId));
+        expect(heartRuns[1].face.faceId, equals(notoV1.faceId));
+        expect(heartRuns[1].text, equals('❤️'));
+        expect(heartRuns[2].face.faceId, equals(eb.faceId));
+
+        // Skin-tone modifier '👍🏽' stays in one emoji run and shapes to 1 glyph.
+        final thumbRuns = chain.itemize('ok 👍🏽!');
+        final thumbRun = thumbRuns.singleWhere(
+          (r) => r.face.faceId == notoV1.faceId,
+        );
+        expect(thumbRun.text, equals('👍🏽'));
+        expect(notoV1.shape(thumbRun.text), hasLength(1));
+
+        // ZWJ family sequence '👨‍👩‍👧' stays in one emoji run and ligates to 1 glyph.
+        final familyRuns = chain.itemize('hi 👨‍👩‍👧.');
+        final familyRun = familyRuns.singleWhere(
+          (r) => r.face.faceId == notoV1.faceId,
+        );
+        expect(familyRun.text, equals('👨‍👩‍👧'));
+        expect(notoV1.shape(familyRun.text), hasLength(1));
+      },
+    );
+
+    test(
+      'extracts COLRv0 layers with CPAL RGBA colors and auto-bakes all '
+      'layer contours into SlugAtlasAccumulator',
+      () async {
+        final twemojiBytes = await loadTestFontBytes(
+          'TwemojiMozilla-COLRv0-subset.ttf',
+        );
+        final twemoji = await SlugFontFace.loadFromBytes(twemojiBytes);
+        addTearDown(twemoji.dispose);
+
+        final fireGid = twemoji.shape('🔥').first.glyphId;
+        final rocketGid = twemoji.shape('🚀').first.glyphId;
+        final heartGid = twemoji.shape('❤️').first.glyphId;
+
+        expect(twemoji.colorGlyphFormat(fireGid), equals(SlugColorGlyphFormat.colrV0Layers));
+        expect(twemoji.colorGlyphFormat(rocketGid), equals(SlugColorGlyphFormat.colrV0Layers));
+
+        final fireColor = twemoji.extractColorGlyph(fireGid);
+        expect(fireColor, isA<SlugColrV0Glyph>());
+        final fireV0 = fireColor! as SlugColrV0Glyph;
+        expect(fireV0.layers.length, greaterThanOrEqualTo(2));
+
+        // Twemoji red heart CPAL entry is #DD2E44 (verifies 0xBBGGRRAA unpacking!).
+        final heartV0 = twemoji.extractColorGlyph(heartGid)! as SlugColrV0Glyph;
+        expect(heartV0.layers, hasLength(1));
+        expect(
+          heartV0.layers.first.color,
+          equals(const SlugRgbaColor(0xDD, 0x2E, 0x44, 0xFF)),
+        );
+
+        // Appending the base COLRv0 glyph must auto-bake every vector layer key.
+        final acc = SlugAtlasAccumulator();
+        final delta = acc.append(twemoji, [fireGid]);
+        expect(delta.isEmpty, isFalse);
+        expect(acc.contains(SlugGlyphKey(twemoji.faceId, fireGid)), isTrue);
+        for (final layer in fireV0.layers) {
+          expect(acc.contains(layer.glyphKey), isTrue);
+        }
+        // Re-appending must be a no-op.
+        expect(acc.append(twemoji, [fireGid]), equals(SlugAtlasDelta.empty));
+
+        // Rasterize one of the fire vector layer contours via SlugCpuEvaluator.
+        final atlas = acc.snapshot();
+        final eval = SlugCpuEvaluator(atlas);
+        final firstLayerEntry = atlas.glyphs[fireV0.layers.first.glyphKey]!;
+        expect(firstLayerEntry.isEmpty, isFalse);
+        final grid = eval.rasterizeGlyph(firstLayerEntry, width: 24, height: 24);
+        var maxCov = 0.0;
+        for (final row in grid) {
+          for (final v in row) {
+            if (v > maxCov) maxCov = v;
+          }
+        }
+        expect(maxCov, greaterThan(0.90));
+      },
+    );
+
+    test(
+      'extracts COLRv1 paint graphs (solid, gradients, composite ops) and '
+      'auto-bakes clipped contours',
+      () async {
+        final notoV1Bytes = await loadTestFontBytes(
+          'NotoColorEmoji-COLRv1-subset.ttf',
+        );
+        final notoV1 = await SlugFontFace.loadFromBytes(notoV1Bytes);
+        addTearDown(notoV1.dispose);
+
+        final fireGid = notoV1.shape('🔥').first.glyphId;
+        final rocketGid = notoV1.shape('🚀').first.glyphId;
+        final ticketGid = notoV1.shape('🎫').first.glyphId;
+
+        expect(
+          notoV1.colorGlyphFormat(fireGid),
+          equals(SlugColorGlyphFormat.colrV1PaintGraph),
+        );
+
+        final fireColor = notoV1.extractColorGlyph(fireGid);
+        expect(fireColor, isA<SlugColrV1Glyph>());
+        final fireV1 = fireColor! as SlugColrV1Glyph;
+        expect(fireV1.paints, isNotEmpty);
+        expect(
+          _containsPaintOfType<SlugColrV1RadialGradientPaint>(fireV1.paints),
+          isTrue,
+        );
+        for (final p in fireV1.paints) {
+          if (p is SlugColrV1RadialGradientPaint) {
+            expect(p.stops.length, greaterThanOrEqualTo(2));
+          }
+        }
+
+        final rocketV1 = notoV1.extractColorGlyph(rocketGid)! as SlugColrV1Glyph;
+        expect(
+          _containsPaintOfType<SlugColrV1SolidPaint>(rocketV1.paints),
+          isTrue,
+        );
+
+        // Ticket emoji ('🎫') exercises real OpenType PaintComposite nodes.
+        final ticketV1 = notoV1.extractColorGlyph(ticketGid)! as SlugColrV1Glyph;
+        expect(
+          _containsPaintOfType<SlugColrV1CompositePaint>(ticketV1.paints),
+          isTrue,
+        );
+
+        // Auto-baking COLRv1 base glyph must register all clipped sub-glyphs.
+        final acc = SlugAtlasAccumulator();
+        final delta = acc.append(notoV1, [fireGid]);
+        expect(delta.isEmpty, isFalse);
+        for (final p in fireV1.paints) {
+          if (p is SlugColrV1RadialGradientPaint) {
+            expect(acc.contains(p.glyphKey), isTrue);
+          }
+        }
+      },
+    );
+
+    test('extracts CBDT embedded PNG strikes into SlugBitmapGlyph', () async {
+      final cbdtBytes = await loadTestFontBytes(
+        'NotoColorEmoji-CBDT-subset.ttf',
+      );
+      final cbdt = await SlugFontFace.loadFromBytes(cbdtBytes);
+      addTearDown(cbdt.dispose);
+
+      final fireGid = cbdt.shape('🔥').first.glyphId;
+      expect(
+        cbdt.colorGlyphFormat(fireGid),
+        equals(SlugColorGlyphFormat.bitmapPng),
+      );
+
+      final colorGlyph = cbdt.extractColorGlyph(fireGid);
+      expect(colorGlyph, isA<SlugBitmapGlyph>());
+      final bitmap = colorGlyph! as SlugBitmapGlyph;
+      expect(bitmap.pixelWidth, greaterThan(0));
+      expect(bitmap.pixelHeight, greaterThan(0));
+      expect(bitmap.ppem, greaterThan(0));
+      // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
+      expect(bitmap.pngBytes.sublist(0, 8), equals([
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+      ]));
+
+      // appendColorGlyph for bitmap glyphs is a safe no-op.
+      final acc = SlugAtlasAccumulator();
+      expect(
+        acc.appendColorGlyph(cbdt, bitmap),
+        equals(SlugAtlasDelta.empty),
+      );
+    });
+  });
+}

@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'color_glyph.dart';
 import 'font_variation.dart';
+import 'harfbuzz_face_io.dart'
+    if (dart.library.js_interop) 'harfbuzz_face_web.dart';
 import 'shaping_types.dart';
 
 /// Pure-Dart handle to a loaded OpenType/TrueType font face backed by HarfBuzz
@@ -12,9 +14,7 @@ abstract interface class SlugFontFace {
   static Future<SlugFontFace> loadFromBytes(
     Uint8List bytes, {
     List<SlugFontVariation> variations = const [],
-  }) {
-    throw UnimplementedError('Step 1');
-  }
+  }) => loadFontFaceFromBytes(bytes, variations: variations);
 
   /// Monotonically assigned identifier (`0..32767`) unique to this loaded face
   /// or [withVariations] sibling instance for multi-face [SlugAtlas] keying.

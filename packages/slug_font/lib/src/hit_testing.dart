@@ -1,5 +1,9 @@
 import 'package:meta/meta.dart';
 
+import 'shaping_types.dart';
+import 'slug_font_chain.dart';
+import 'slug_text_layout.dart';
+
 /// Caret affinity at line-wrap or bidi run boundaries.
 enum SlugTextAffinity {
   /// Associates the caret with the preceding (upstream) character or line.
@@ -196,6 +200,26 @@ final class SlugHitTestResult {
 /// Pure-Dart laid-out text contract supporting ligature-aware caret placement
 /// and selection geometry without Flutter's `TextPainter` or `Paragraph`.
 abstract interface class SlugTextLayout {
+  /// Shapes and lays out [text] across [fontChain] at [fontSize] into a
+  /// concrete ligature-aware [SlugParagraphLayout].
+  static SlugParagraphLayout layout({
+    required String text,
+    required SlugFontChain fontChain,
+    double fontSize = 1.0,
+    double? maxWidth,
+    SlugShapingOptions options = const SlugShapingOptions(),
+    double? lineHeight,
+    double letterSpacing = 0.0,
+  }) => SlugParagraphLayout.layout(
+    text: text,
+    fontChain: fontChain,
+    fontSize: fontSize,
+    maxWidth: maxWidth,
+    options: options,
+    lineHeight: lineHeight,
+    letterSpacing: letterSpacing,
+  );
+
   /// Ordered grapheme and ligature clusters produced by layout.
   List<SlugTextCluster> get clusters;
 
