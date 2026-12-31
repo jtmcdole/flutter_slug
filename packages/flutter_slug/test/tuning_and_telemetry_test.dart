@@ -107,26 +107,13 @@ void main() {
     });
   });
 
-  group('SlugTimelineSpans & Step 1 stubs', () {
+  group('SlugTimelineSpans', () {
     test('traceSync returns wrapped callback value', () {
       final result = SlugTimelineSpans.traceSync(
         SlugTimelineSpans.renderFrame,
         () => 42,
       );
       expect(result, equals(42));
-    });
-
-    test('SlugEngine.create throws UnimplementedError("Step 1")', () {
-      expect(
-        () => SlugEngine.create(),
-        throwsA(
-          isA<UnimplementedError>().having(
-            (e) => e.message,
-            'message',
-            'Step 1',
-          ),
-        ),
-      );
     });
   });
 }

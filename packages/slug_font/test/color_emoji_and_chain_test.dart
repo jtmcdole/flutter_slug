@@ -227,11 +227,24 @@ void main() {
           _containsPaintOfType<SlugColrV1RadialGradientPaint>(fireV1.paints),
           isTrue,
         );
+        var sawAnisotropicPaintTransform = false;
         for (final p in fireV1.paints) {
           if (p is SlugColrV1RadialGradientPaint) {
             expect(p.stops.length, greaterThanOrEqualTo(2));
+            expect(p.isClippedToGlyph, isTrue);
+            if (!p.paintTransform.isIdentity) {
+              sawAnisotropicPaintTransform = true;
+              final inv = p.paintTransform.tryInvert();
+              expect(inv, isNotNull);
+              final roundTrip = p.paintTransform.multiply(inv!);
+              expect(roundTrip.xx, closeTo(1.0, 1e-6));
+              expect(roundTrip.yy, closeTo(1.0, 1e-6));
+              expect(roundTrip.xy, closeTo(0.0, 1e-6));
+              expect(roundTrip.yx, closeTo(0.0, 1e-6));
+            }
           }
         }
+        expect(sawAnisotropicPaintTransform, isTrue);
 
         final rocketV1 = notoV1.extractColorGlyph(rocketGid)! as SlugColrV1Glyph;
         expect(
@@ -239,10 +252,48 @@ void main() {
           isTrue,
         );
 
-        // Ticket emoji ('🎫') exercises real OpenType PaintComposite nodes.
+        // Ticket emoji ('🎫') exercises real OpenType PaintComposite nodes,
+        // affine-transformed clip glyphs (translated body + 7 scaled barcode bars),
+        // and unclipped solid group-opacity SRC_IN backdrops.
         final ticketV1 = notoV1.extractColorGlyph(ticketGid)! as SlugColrV1Glyph;
         expect(
           _containsPaintOfType<SlugColrV1CompositePaint>(ticketV1.paints),
+          isTrue,
+        );
+        var sawTransformedClip = false;
+        var sawUnclippedGroupBackdrop = false;
+        void inspectTicket(SlugColrV1Paint node) {
+          switch (node) {
+            case SlugColrV1SolidPaint(
+              :final clipTransform,
+              :final isClippedToGlyph,
+            ):
+              if (!clipTransform.isIdentity) sawTransformedClip = true;
+              if (!isClippedToGlyph) sawUnclippedGroupBackdrop = true;
+            case SlugColrV1LinearGradientPaint(:final clipTransform):
+              if (!clipTransform.isIdentity) sawTransformedClip = true;
+            case SlugColrV1RadialGradientPaint(:final clipTransform):
+              if (!clipTransform.isIdentity) sawTransformedClip = true;
+            case SlugColrV1SweepGradientPaint(:final clipTransform):
+              if (!clipTransform.isIdentity) sawTransformedClip = true;
+            case SlugColrV1CompositePaint(:final backdrop, :final source):
+              inspectTicket(backdrop);
+              inspectTicket(source);
+          }
+        }
+        for (final p in ticketV1.paints) {
+          inspectTicket(p);
+        }
+        expect(sawTransformedClip, isTrue);
+        expect(sawUnclippedGroupBackdrop, isTrue);
+
+        // Family emoji ('👨‍👩‍👧') exercises horizontally mirrored clip glyphs (xx = -1).
+        final familyGid = notoV1.shape('👨‍👩‍👧').first.glyphId;
+        final familyV1 = notoV1.extractColorGlyph(familyGid)! as SlugColrV1Glyph;
+        expect(
+          familyV1.paints.any(
+            (p) => p is SlugColrV1SolidPaint && p.clipTransform.xx < 0.0,
+          ),
           isTrue,
         );
 

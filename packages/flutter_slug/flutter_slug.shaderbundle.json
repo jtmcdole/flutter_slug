@@ -1,0 +1,18 @@
+{
+  "SlugTextVertex": {
+    "type": "vertex",
+    "file": "shaders/slug_text.vert"
+  },
+  "SlugTextFragment": {
+    "type": "fragment",
+    "file": "shaders/slug_text.frag"
+  },
+  "EmojiSpriteVertex": {
+    "type": "vertex",
+    "file": "shaders/emoji_sprite.vert"
+  },
+  "EmojiSpriteFragment": {
+    "type": "fragment",
+    "file": "shaders/emoji_sprite.frag"
+  }
+}

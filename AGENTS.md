@@ -47,7 +47,7 @@ Run `dart analyze` from the repo root, and run package tests from each package d
 ```bash
 dart analyze
 (cd packages/slug_font && dart test && dart test -p chrome --compiler dart2wasm)
-(cd packages/flutter_slug && flutter test --enable-impeller)
+(cd packages/flutter_slug && flutter test --enable-impeller --enable-flutter-gpu)
 (cd packages/flutter_slug && flutter test --platform chrome --wasm)
 (cd apps/gallery_bench && flutter test && flutter build web --wasm)
 ```

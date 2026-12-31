@@ -165,9 +165,10 @@ final class SlugFontFeatures {
 - **Unicode Color Emojis (`color_glyph.dart`):**
   - `enum SlugColorGlyphFormat { monochromeOutline, colrV0Layers, colrV1PaintGraph, bitmapPng }`
   - `final class SlugRgbaColor` (pure-Dart 8-bit RGBA without `dart:ui`)
+  - `final class SlugAffine2D` (`xx`, `yx`, `xy`, `yy`, `dx`, `dy` normalized em-space 2D affine matrix with `identity`, `isIdentity`, `determinant`, `multiply`, `transformPoint`, `tryInvert`)
   - Sealed `SlugColorGlyph`:
     - `SlugColrV0Glyph` (`List<SlugColorLayer>` referencing Slug atlas `SlugGlyphKey` contours + `CPAL` or foreground color)
-    - `SlugColrV1Glyph` (`List<SlugColrV1Paint>` sealed over solid, linear/radial/sweep gradients with `SlugColorStop`/`SlugGradientExtend`, and `SlugCompositeMode` blends)
+    - `SlugColrV1Glyph` (`List<SlugColrV1Paint>` sealed over solid, linear/radial/sweep gradients with `SlugColorStop`/`SlugGradientExtend`, `SlugAffine2D clipTransform` on every leaf contour, `SlugAffine2D paintTransform` on radial and sweep gradients, `bool isClippedToGlyph` distinguishing clipped contours from unclipped group-opacity backdrops, and `SlugCompositeMode` blends)
     - `SlugBitmapGlyph` (`sbix` and `CBDT`/`CBLC` PNG strike fallback bytes, dimensions, bearings, and `ppem`)
 - **Ligature-Aware Cluster and Caret Hit-Testing (`hit_testing.dart`):**
   - `enum SlugTextAffinity { upstream, downstream }`
@@ -300,8 +301,8 @@ Standard `dart:developer` `Timeline` span names (`SlugTimelineSpans`):
 - `flutter_slug.submit`
 - `flutter_slug.present`
 
-### 2.5 Styling, Engine, and Widget Stubs (Implemented in Steps 1 and 2)
+### 2.5 Styling, Engine, and Widget Contracts
 
 - `final class SlugTextStyle`: accepts either `SlugFontFace? font` or `SlugFontChain? fontChain` (mutually exclusive, normalizing internally to `fontChain`), `double fontSize`, `Color color`, `List<SlugFontVariation> variations`, `SlugFontFeatures features`, `double? lineHeight`, `double letterSpacing`, and `int colorPaletteIndex`.
-- `final class SlugEngine`: owns GPU backend pipelines, atlas textures (`uploadAtlas` and incremental `uploadAtlasDelta`), bounded 4-slot color ring, and LRU mesh cache. Entry points throw `UnimplementedError('Step 1')` until backend bring-up begins.
-- `final class SlugText extends StatelessWidget`: declarative Flutter widget accepting `String text`, `SlugTextStyle style`, `SlugDeformer deformer = const .flat()`, `SlugGlyphMotionModifier motion = const .none()`, `SlugTuning tuning = .autoRetained`, and optional `SlugTelemetryController? telemetry`.
+- `final class SlugEngine`: owns GPU backend pipelines (`flutter_gpu` on native, zero-PlatformView WebGL2 `OffscreenCanvas` on Web), 4096-wide curve/band atlas textures (`uploadAtlas`, incremental `uploadAtlasDelta`, and `ensureLayoutBaked`), dynamic `COLRv1` gradient table and `sbix`/`CBDT` sprite atlas, bounded 4-slot native color ring (`colorRingTextureCount <= tuning.colorRingSlots`), and bounded LRU mesh cache (`cachedMeshCount <= tuning.maxCachedMeshes`). Exposes `renderFrame({required logicalSize, required devicePixelRatio, required deformer, layout, inkColor, colorPaletteIndex, contentOffset, backgroundColor, meshCacheKey, motion, tuning, telemetry}) -> ui.Image?`.
+- `final class SlugText extends StatelessWidget`: declarative Flutter widget accepting `String text`, `SlugTextStyle style`, `SlugDeformer deformer = const .flat()`, `SlugGlyphMotionModifier motion = const .none()`, `SlugTuning tuning = .autoRetained`, optional `SlugTelemetryController? telemetry`, optional shared `SlugEngine? engine`, and optional `Offset contentOffset = Offset.zero`. Renders through `CustomPaint` at physical DPR and immediately disposes transient `ui.Image` handles after `Canvas.drawImageRect`.

@@ -69,7 +69,7 @@ jobs:
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a flutter test --enable-impeller
+        run: xvfb-run -a flutter test --enable-impeller --enable-flutter-gpu
 
       - name: Run flutter_slug unit & golden tests on Chrome Wasm
         working-directory: packages/flutter_slug

@@ -11,7 +11,7 @@ Every pull request must pass static analysis, pure-Dart unit tests, native Impel
 | Static analysis | Workspace root | `.` | `dart analyze` |
 | Pure Dart font core (VM + FFI) | Dart VM | `packages/slug_font` | `dart test` |
 | Pure Dart font core (Wasm) | Headless Chrome | `packages/slug_font` | `dart test -p chrome --compiler dart2wasm` |
-| Native Impeller goldens | Linux (`ubuntu-24.04` + Mesa Lavapipe) | `packages/flutter_slug` | `xvfb-run -a flutter test --enable-impeller` |
+| Native Impeller goldens | Linux (`ubuntu-24.04` + Mesa Lavapipe) | `packages/flutter_slug` | `xvfb-run -a flutter test --enable-impeller --enable-flutter-gpu` |
 | Web Wasm goldens | Headless Chrome (`--wasm` / Skwasm) | `packages/flutter_slug` | `flutter test --platform chrome --wasm` |
 | App smoke + Wasm bundle | Host + Web | `apps/gallery_bench` | `flutter test` and `flutter build web --wasm` |
 

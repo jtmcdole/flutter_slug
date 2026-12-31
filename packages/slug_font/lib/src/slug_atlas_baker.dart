@@ -260,14 +260,23 @@ final class SlugAtlasAccumulator {
     List<int> out,
   ) {
     switch (paint) {
-      case SlugColrV1SolidPaint(:final glyphKey):
-        out.add(glyphKey.glyphId);
-      case SlugColrV1LinearGradientPaint(:final glyphKey):
-        out.add(glyphKey.glyphId);
-      case SlugColrV1RadialGradientPaint(:final glyphKey):
-        out.add(glyphKey.glyphId);
-      case SlugColrV1SweepGradientPaint(:final glyphKey):
-        out.add(glyphKey.glyphId);
+      case SlugColrV1SolidPaint(:final glyphKey, :final isClippedToGlyph):
+        if (isClippedToGlyph) out.add(glyphKey.glyphId);
+      case SlugColrV1LinearGradientPaint(
+        :final glyphKey,
+        :final isClippedToGlyph,
+      ):
+        if (isClippedToGlyph) out.add(glyphKey.glyphId);
+      case SlugColrV1RadialGradientPaint(
+        :final glyphKey,
+        :final isClippedToGlyph,
+      ):
+        if (isClippedToGlyph) out.add(glyphKey.glyphId);
+      case SlugColrV1SweepGradientPaint(
+        :final glyphKey,
+        :final isClippedToGlyph,
+      ):
+        if (isClippedToGlyph) out.add(glyphKey.glyphId);
       case SlugColrV1CompositePaint(:final source, :final backdrop):
         _collectColrV1PaintGlyphIds(backdrop, out);
         _collectColrV1PaintGlyphIds(source, out);

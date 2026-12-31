@@ -374,36 +374,6 @@ final class SlugOutlineBuilder {
   }
 }
 
-final class _Affine2D {
-  const _Affine2D(this.xx, this.yx, this.xy, this.yy, this.dx, this.dy);
-
-  static const _Affine2D identity = _Affine2D(1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-
-  final double xx;
-  final double yx;
-  final double xy;
-  final double yy;
-  final double dx;
-  final double dy;
-
-  _Affine2D multiply(_Affine2D o) => _Affine2D(
-    xx * o.xx + xy * o.yx,
-    yx * o.xx + yy * o.yx,
-    xx * o.xy + xy * o.yy,
-    yx * o.xy + yy * o.yy,
-    xx * o.dx + xy * o.dy + dx,
-    yx * o.dx + yy * o.dy + dy,
-  );
-
-  (double, double) transformPoint(double x, double y) =>
-      (xx * x + xy * y + dx, yx * x + yy * y + dy);
-
-  double get radiusScale {
-    final det = (xx * yy - xy * yx).abs();
-    return det > 0.0 ? math.sqrt(det) : 1.0;
-  }
-}
-
 /// Shared `COLRv1` paint-graph collector driven by HarfBuzz `hb_font_paint_glyph`
 /// callbacks on both IO and Web.
 final class SlugColrV1PaintCollector {
@@ -427,23 +397,32 @@ final class SlugColrV1PaintCollector {
   /// `1.0 / upem` normalization factor.
   final double invUpem;
 
-  final List<_Affine2D> _transforms = [_Affine2D.identity];
-  final List<SlugGlyphKey?> _clipGlyphs = [];
+  final List<SlugAffine2D> _transforms = [SlugAffine2D.identity];
+  final List<({SlugGlyphKey? glyphKey, SlugAffine2D transform})> _clips = [];
   final List<List<SlugColrV1Paint>> _groups = [<SlugColrV1Paint>[]];
 
-  SlugGlyphKey get _activeGlyphKey {
-    for (var i = _clipGlyphs.length - 1; i >= 0; i--) {
-      final key = _clipGlyphs[i];
-      if (key != null) {
-        return key;
+  ({SlugGlyphKey glyphKey, SlugAffine2D clipTransform, bool isClippedToGlyph})
+  get _activeClip {
+    for (var i = _clips.length - 1; i >= 0; i--) {
+      final clip = _clips[i];
+      if (clip.glyphKey case final key?) {
+        return (
+          glyphKey: key,
+          clipTransform: clip.transform,
+          isClippedToGlyph: true,
+        );
       }
     }
-    return baseKey;
+    return (
+      glyphKey: baseKey,
+      clipTransform: .identity,
+      isClippedToGlyph: false,
+    );
   }
 
-  _Affine2D get _currentTransform => _transforms.last;
+  SlugAffine2D get _currentTransform => _transforms.last;
 
-  /// Handles `push_transform`.
+  /// Handles `push_transform` (normalizing `dx, dy` from font units to ems).
   void pushTransform(
     double xx,
     double yx,
@@ -453,7 +432,16 @@ final class SlugColrV1PaintCollector {
     double dy,
   ) {
     _transforms.add(
-      _currentTransform.multiply(_Affine2D(xx, yx, xy, yy, dx, dy)),
+      _currentTransform.multiply(
+        SlugAffine2D(
+          xx: xx,
+          yx: yx,
+          xy: xy,
+          yy: yy,
+          dx: dx * invUpem,
+          dy: dy * invUpem,
+        ),
+      ),
     );
   }
 
@@ -464,37 +452,50 @@ final class SlugColrV1PaintCollector {
     }
   }
 
-  /// Handles `push_clip_glyph`.
+  /// Handles `push_clip_glyph`, capturing the active 2D affine transform for
+  /// this contour so transformed sub-glyphs render at their exact em position
+  /// and scale.
   void pushClipGlyph(int glyphId) {
-    _clipGlyphs.add(SlugGlyphKey(faceId, glyphId));
+    _clips.add((
+      glyphKey: SlugGlyphKey(faceId, glyphId),
+      transform: _currentTransform,
+    ));
   }
 
   /// Handles `push_clip_rectangle`.
   void pushClipRectangle() {
-    _clipGlyphs.add(null);
+    _clips.add((glyphKey: null, transform: _currentTransform));
   }
 
   /// Handles `pop_clip`.
   void popClip() {
-    if (_clipGlyphs.isNotEmpty) {
-      _clipGlyphs.removeLast();
+    if (_clips.isNotEmpty) {
+      _clips.removeLast();
     }
   }
 
   /// Handles `color` (solid paint).
   void paintColor({required bool isForeground, required int hbColor}) {
     final rgba = unpackHbColor(hbColor);
+    final clip = _activeClip;
     if (isForeground) {
       _groups.last.add(
         SlugColrV1SolidPaint(
-          glyphKey: _activeGlyphKey,
+          glyphKey: clip.glyphKey,
           alpha: rgba.a / 255.0,
           useForegroundColor: true,
+          clipTransform: clip.clipTransform,
+          isClippedToGlyph: clip.isClippedToGlyph,
         ),
       );
     } else {
       _groups.last.add(
-        SlugColrV1SolidPaint(glyphKey: _activeGlyphKey, color: rgba),
+        SlugColrV1SolidPaint(
+          glyphKey: clip.glyphKey,
+          color: rgba,
+          clipTransform: clip.clipTransform,
+          isClippedToGlyph: clip.isClippedToGlyph,
+        ),
       );
     }
   }
@@ -510,21 +511,24 @@ final class SlugColrV1PaintCollector {
     required List<SlugColorStop> stops,
     required SlugGradientExtend extend,
   }) {
+    final clip = _activeClip;
     final t = _currentTransform;
-    final (tx0, ty0) = t.transformPoint(x0, y0);
-    final (tx1, ty1) = t.transformPoint(x1, y1);
-    final (tx2, ty2) = t.transformPoint(x2, y2);
+    final (tx0, ty0) = t.transformPoint(x0 * invUpem, y0 * invUpem);
+    final (tx1, ty1) = t.transformPoint(x1 * invUpem, y1 * invUpem);
+    final (tx2, ty2) = t.transformPoint(x2 * invUpem, y2 * invUpem);
     _groups.last.add(
       SlugColrV1LinearGradientPaint(
-        glyphKey: _activeGlyphKey,
-        x0: tx0 * invUpem,
-        y0: ty0 * invUpem,
-        x1: tx1 * invUpem,
-        y1: ty1 * invUpem,
-        x2: tx2 * invUpem,
-        y2: ty2 * invUpem,
+        glyphKey: clip.glyphKey,
+        x0: tx0,
+        y0: ty0,
+        x1: tx1,
+        y1: ty1,
+        x2: tx2,
+        y2: ty2,
         stops: stops,
         extend: extend,
+        clipTransform: clip.clipTransform,
+        isClippedToGlyph: clip.isClippedToGlyph,
       ),
     );
   }
@@ -540,21 +544,21 @@ final class SlugColrV1PaintCollector {
     required List<SlugColorStop> stops,
     required SlugGradientExtend extend,
   }) {
-    final t = _currentTransform;
-    final (tx0, ty0) = t.transformPoint(x0, y0);
-    final (tx1, ty1) = t.transformPoint(x1, y1);
-    final scale = t.radiusScale * invUpem;
+    final clip = _activeClip;
     _groups.last.add(
       SlugColrV1RadialGradientPaint(
-        glyphKey: _activeGlyphKey,
-        cx0: tx0 * invUpem,
-        cy0: ty0 * invUpem,
-        r0: r0 * scale,
-        cx1: tx1 * invUpem,
-        cy1: ty1 * invUpem,
-        r1: r1 * scale,
+        glyphKey: clip.glyphKey,
+        cx0: x0 * invUpem,
+        cy0: y0 * invUpem,
+        r0: r0 * invUpem,
+        cx1: x1 * invUpem,
+        cy1: y1 * invUpem,
+        r1: r1 * invUpem,
         stops: stops,
         extend: extend,
+        clipTransform: clip.clipTransform,
+        paintTransform: _currentTransform,
+        isClippedToGlyph: clip.isClippedToGlyph,
       ),
     );
   }
@@ -568,16 +572,19 @@ final class SlugColrV1PaintCollector {
     required List<SlugColorStop> stops,
     required SlugGradientExtend extend,
   }) {
-    final (tx0, ty0) = _currentTransform.transformPoint(x0, y0);
+    final clip = _activeClip;
     _groups.last.add(
       SlugColrV1SweepGradientPaint(
-        glyphKey: _activeGlyphKey,
-        centerX: tx0 * invUpem,
-        centerY: ty0 * invUpem,
+        glyphKey: clip.glyphKey,
+        centerX: x0 * invUpem,
+        centerY: y0 * invUpem,
         startAngleRadians: startAngleRadians,
         endAngleRadians: endAngleRadians,
         stops: stops,
         extend: extend,
+        clipTransform: clip.clipTransform,
+        paintTransform: _currentTransform,
+        isClippedToGlyph: clip.isClippedToGlyph,
       ),
     );
   }

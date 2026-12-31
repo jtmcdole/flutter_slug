@@ -176,6 +176,111 @@ enum SlugCompositeMode {
   lighten,
 }
 
+/// Immutable 2D affine transform matrix in normalized em-space.
+///
+/// Maps a source point `(x, y)` to:
+/// `x' = xx * x + xy * y + dx`
+/// `y' = yx * x + yy * y + dy`
+@immutable
+final class SlugAffine2D {
+  /// Creates a 2D affine transform matrix.
+  const SlugAffine2D({
+    this.xx = 1.0,
+    this.yx = 0.0,
+    this.xy = 0.0,
+    this.yy = 1.0,
+    this.dx = 0.0,
+    this.dy = 0.0,
+  });
+
+  /// Identity 2D affine transform.
+  static const SlugAffine2D identity = SlugAffine2D();
+
+  /// X scale component.
+  final double xx;
+
+  /// Y skew (x -> y) component.
+  final double yx;
+
+  /// X skew (y -> x) component.
+  final double xy;
+
+  /// Y scale component.
+  final double yy;
+
+  /// X translation in normalized em units.
+  final double dx;
+
+  /// Y translation in normalized em units.
+  final double dy;
+
+  /// Whether this matrix equals the identity transform.
+  bool get isIdentity =>
+      xx == 1.0 &&
+      yx == 0.0 &&
+      xy == 0.0 &&
+      yy == 1.0 &&
+      dx == 0.0 &&
+      dy == 0.0;
+
+  /// Determinant of the 2x2 linear part (`xx * yy - xy * yx`).
+  double get determinant => xx * yy - xy * yx;
+
+  /// Returns the matrix composition `this * other`.
+  SlugAffine2D multiply(SlugAffine2D other) => SlugAffine2D(
+    xx: xx * other.xx + xy * other.yx,
+    yx: yx * other.xx + yy * other.yx,
+    xy: xx * other.xy + xy * other.yy,
+    yy: yx * other.xy + yy * other.yy,
+    dx: xx * other.dx + xy * other.dy + dx,
+    dy: yx * other.dx + yy * other.dy + dy,
+  );
+
+  /// Applies this affine transform to `(x, y)`.
+  (double, double) transformPoint(double x, double y) =>
+      (xx * x + xy * y + dx, yx * x + yy * y + dy);
+
+  /// Returns the inverse transform, or `null` if this matrix is singular.
+  SlugAffine2D? tryInvert() {
+    final det = determinant;
+    if (det.abs() < 1e-12) {
+      return null;
+    }
+    final invDet = 1.0 / det;
+    final ixx = yy * invDet;
+    final iyx = -yx * invDet;
+    final ixy = -xy * invDet;
+    final iyy = xx * invDet;
+    return SlugAffine2D(
+      xx: ixx,
+      yx: iyx,
+      xy: ixy,
+      yy: iyy,
+      dx: -(ixx * dx + ixy * dy),
+      dy: -(iyx * dx + iyy * dy),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is SlugAffine2D &&
+            other.xx == xx &&
+            other.yx == yx &&
+            other.xy == xy &&
+            other.yy == yy &&
+            other.dx == dx &&
+            other.dy == dy);
+  }
+
+  @override
+  int get hashCode => Object.hash(xx, yx, xy, yy, dx, dy);
+
+  @override
+  String toString() =>
+      'SlugAffine2D(xx: $xx, yx: $yx, xy: $xy, yy: $yy, dx: $dx, dy: $dy)';
+}
+
 /// Sealed `COLRv1` paint node describing vector fills, gradients, and blends.
 @immutable
 sealed class SlugColrV1Paint {
@@ -191,6 +296,8 @@ final class SlugColrV1SolidPaint extends SlugColrV1Paint {
     this.color,
     this.alpha = 1.0,
     this.useForegroundColor = false,
+    this.clipTransform = .identity,
+    this.isClippedToGlyph = true,
   }) : assert(alpha >= 0.0 && alpha <= 1.0, 'alpha must be in 0.0..1.0.');
 
   /// Clipped vector glyph contour key.
@@ -204,12 +311,19 @@ final class SlugColrV1SolidPaint extends SlugColrV1Paint {
 
   /// Whether to substitute the caller's ink color.
   final bool useForegroundColor;
+
+  /// 2D affine transform active when [glyphKey] was pushed onto the clip stack.
+  final SlugAffine2D clipTransform;
+
+  /// Whether this paint is clipped to [glyphKey]'s contour (`false` for
+  /// unclipped group backdrop fills such as `SRC_IN` opacity masks).
+  final bool isClippedToGlyph;
 }
 
 /// Linear gradient fill for a `COLRv1` glyph contour.
 @immutable
 final class SlugColrV1LinearGradientPaint extends SlugColrV1Paint {
-  /// Creates a linear gradient paint node in normalized em-space.
+  /// Creates a linear gradient paint node in normalized emoji em-space.
   SlugColrV1LinearGradientPaint({
     required this.glyphKey,
     required this.x0,
@@ -220,27 +334,29 @@ final class SlugColrV1LinearGradientPaint extends SlugColrV1Paint {
     required this.y2,
     required List<SlugColorStop> stops,
     this.extend = .pad,
+    this.clipTransform = .identity,
+    this.isClippedToGlyph = true,
   }) : stops = List<SlugColorStop>.unmodifiable(stops);
 
   /// Clipped vector glyph contour key.
   final SlugGlyphKey glyphKey;
 
-  /// OpenType `p0` anchor X in em units.
+  /// OpenType `p0` anchor X in emoji em units (already affine-transformed).
   final double x0;
 
-  /// OpenType `p0` anchor Y in em units.
+  /// OpenType `p0` anchor Y in emoji em units (already affine-transformed).
   final double y0;
 
-  /// OpenType `p1` anchor X in em units.
+  /// OpenType `p1` anchor X in emoji em units (already affine-transformed).
   final double x1;
 
-  /// OpenType `p1` anchor Y in em units.
+  /// OpenType `p1` anchor Y in emoji em units (already affine-transformed).
   final double y1;
 
-  /// OpenType `p2` rotation anchor X in em units.
+  /// OpenType `p2` rotation anchor X in emoji em units (already affine-transformed).
   final double x2;
 
-  /// OpenType `p2` rotation anchor Y in em units.
+  /// OpenType `p2` rotation anchor Y in emoji em units (already affine-transformed).
   final double y2;
 
   /// Ordered gradient color stops.
@@ -248,6 +364,12 @@ final class SlugColrV1LinearGradientPaint extends SlugColrV1Paint {
 
   /// Out-of-range gradient extend behavior.
   final SlugGradientExtend extend;
+
+  /// 2D affine transform active when [glyphKey] was pushed onto the clip stack.
+  final SlugAffine2D clipTransform;
+
+  /// Whether this paint is clipped to [glyphKey]'s contour.
+  final bool isClippedToGlyph;
 }
 
 /// Two-point conical/radial gradient fill for a `COLRv1` glyph contour.
@@ -264,27 +386,30 @@ final class SlugColrV1RadialGradientPaint extends SlugColrV1Paint {
     required this.r1,
     required List<SlugColorStop> stops,
     this.extend = .pad,
+    this.clipTransform = .identity,
+    this.paintTransform = .identity,
+    this.isClippedToGlyph = true,
   }) : stops = List<SlugColorStop>.unmodifiable(stops);
 
   /// Clipped vector glyph contour key.
   final SlugGlyphKey glyphKey;
 
-  /// Start circle center X in em units.
+  /// Start circle center X in gradient-local em units.
   final double cx0;
 
-  /// Start circle center Y in em units.
+  /// Start circle center Y in gradient-local em units.
   final double cy0;
 
-  /// Start circle radius in em units.
+  /// Start circle radius in gradient-local em units.
   final double r0;
 
-  /// End circle center X in em units.
+  /// End circle center X in gradient-local em units.
   final double cx1;
 
-  /// End circle center Y in em units.
+  /// End circle center Y in gradient-local em units.
   final double cy1;
 
-  /// End circle radius in em units.
+  /// End circle radius in gradient-local em units.
   final double r1;
 
   /// Ordered gradient color stops.
@@ -292,6 +417,18 @@ final class SlugColrV1RadialGradientPaint extends SlugColrV1Paint {
 
   /// Out-of-range gradient extend behavior.
   final SlugGradientExtend extend;
+
+  /// 2D affine transform active when [glyphKey] was pushed onto the clip stack.
+  final SlugAffine2D clipTransform;
+
+  /// 2D affine transform mapping gradient-local em-space into emoji em-space.
+  ///
+  /// Preserves anisotropic scaling, rotation, and reflection for elliptical
+  /// radial gradients.
+  final SlugAffine2D paintTransform;
+
+  /// Whether this paint is clipped to [glyphKey]'s contour.
+  final bool isClippedToGlyph;
 }
 
 /// Sweep (conic) gradient fill for a `COLRv1` glyph contour.
@@ -306,15 +443,18 @@ final class SlugColrV1SweepGradientPaint extends SlugColrV1Paint {
     required this.endAngleRadians,
     required List<SlugColorStop> stops,
     this.extend = .pad,
+    this.clipTransform = .identity,
+    this.paintTransform = .identity,
+    this.isClippedToGlyph = true,
   }) : stops = List<SlugColorStop>.unmodifiable(stops);
 
   /// Clipped vector glyph contour key.
   final SlugGlyphKey glyphKey;
 
-  /// Sweep center X in em units.
+  /// Sweep center X in gradient-local em units.
   final double centerX;
 
-  /// Sweep center Y in em units.
+  /// Sweep center Y in gradient-local em units.
   final double centerY;
 
   /// Start sweep angle in radians.
@@ -328,6 +468,15 @@ final class SlugColrV1SweepGradientPaint extends SlugColrV1Paint {
 
   /// Out-of-range gradient extend behavior.
   final SlugGradientExtend extend;
+
+  /// 2D affine transform active when [glyphKey] was pushed onto the clip stack.
+  final SlugAffine2D clipTransform;
+
+  /// 2D affine transform mapping gradient-local em-space into emoji em-space.
+  final SlugAffine2D paintTransform;
+
+  /// Whether this paint is clipped to [glyphKey]'s contour.
+  final bool isClippedToGlyph;
 }
 
 /// Composite blend node combining [source] over [backdrop] using [mode].

@@ -428,13 +428,16 @@ final class _HarfBuzzWasmRuntime {
     for (final rel in const [
       'packages/slug_font/src/wasm/harfbuzz.wasm',
       '../packages/slug_font/src/wasm/harfbuzz.wasm',
-      'assets/packages/slug_font/src/wasm/harfbuzz.wasm',
+      'assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm',
       'assets/packages/flutter_slug/harfbuzz/harfbuzz.wasm',
+      'assets/packages/slug_font/src/wasm/harfbuzz.wasm',
+      'assets/assets/wasm/harfbuzz.wasm',
       'harfbuzz/harfbuzz.wasm',
     ]) {
       addUrl(web.URL(rel, href).href);
     }
     addUrl('$origin/packages/slug_font/src/wasm/harfbuzz.wasm');
+    addUrl('$origin/assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm');
     return urls;
   }
 

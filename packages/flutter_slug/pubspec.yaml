@@ -28,3 +28,31 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   path: ^1.9.0
+
+flutter:
+  assets:
+    - path: build/shaderbundles/flutter_slug.shaderbundle
+      platforms:
+        - android
+        - ios
+        - linux
+        - macos
+        - windows
+    - path: shaders/surface_math.glsl
+      platforms:
+        - web
+    - path: shaders/slug_text.vert
+      platforms:
+        - web
+    - path: shaders/slug_text.frag
+      platforms:
+        - web
+    - path: shaders/emoji_sprite.vert
+      platforms:
+        - web
+    - path: shaders/emoji_sprite.frag
+      platforms:
+        - web
+    - path: assets/wasm/harfbuzz.wasm
+      platforms:
+        - web

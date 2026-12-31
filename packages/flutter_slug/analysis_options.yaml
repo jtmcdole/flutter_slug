@@ -1,6 +1,11 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  errors:
+    # build/shaderbundles/flutter_slug.shaderbundle is generated at build time
+    # by hook/build.dart (flutter_gpu_shaders), so it is absent on clean CI
+    # checkouts when `dart analyze` runs before build hooks execute.
+    asset_does_not_exist: ignore
   language:
     strict-casts: true
     strict-inference: true
