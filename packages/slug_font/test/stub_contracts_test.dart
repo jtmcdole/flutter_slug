@@ -4,6 +4,11 @@ import 'package:slug_font/slug_font.dart';
 import 'package:test/test.dart';
 
 final class _FakeFontFace implements SlugFontFace {
+  _FakeFontFace([this.faceId = 1]);
+
+  @override
+  final int faceId;
+
   @override
   SlugFontMetrics get metrics => const SlugFontMetrics(
     upem: 1000,
@@ -16,6 +21,9 @@ final class _FakeFontFace implements SlugFontFace {
   List<SlugFontVariation> get variations => const [];
 
   @override
+  bool hasGlyph(int rune, {int? variationSelector}) => false;
+
+  @override
   List<SlugShapedGlyph> shape(
     String text, {
     SlugShapingOptions options = const SlugShapingOptions(),
@@ -26,6 +34,13 @@ final class _FakeFontFace implements SlugFontFace {
       SlugGlyphOutline.empty(glyphId);
 
   @override
+  SlugColorGlyphFormat colorGlyphFormat(int glyphId) => .monochromeOutline;
+
+  @override
+  SlugColorGlyph? extractColorGlyph(int glyphId, {int paletteIndex = 0}) =>
+      null;
+
+  @override
   SlugFontFace withVariations(List<SlugFontVariation> variations) => this;
 
   @override
@@ -34,23 +49,31 @@ final class _FakeFontFace implements SlugFontFace {
 
 void main() {
   test('Step 1 stubs throw UnimplementedError("Step 1")', () {
-    expect(
-      () => SlugFontFace.loadFromBytes(Uint8List(4)),
-      throwsA(
-        isA<UnimplementedError>().having((e) => e.message, 'message', 'Step 1'),
-      ),
+    final step1Matcher = throwsA(
+      isA<UnimplementedError>().having((e) => e.message, 'message', 'Step 1'),
     );
 
+    expect(() => SlugFontFace.loadFromBytes(Uint8List(4)), step1Matcher);
+
+    final face = _FakeFontFace(1);
     final baker = SlugAtlasBaker();
     expect(baker.bandCount, equals(kSlugDefaultBandCount));
     expect(() => SlugAtlasBaker(bandCount: 0), throwsArgumentError);
     expect(() => SlugAtlasBaker(bandCount: 65), throwsArgumentError);
+    expect(() => baker.bake(face, const [1, 2]), step1Matcher);
     expect(
-      () => baker.bake(_FakeFontFace(), const [1, 2]),
-      throwsA(
-        isA<UnimplementedError>().having((e) => e.message, 'message', 'Step 1'),
-      ),
+      () => baker.bakeMultiFace([
+        (font: face, glyphIds: const [1, 2]),
+      ]),
+      step1Matcher,
     );
+
+    final accumulator = baker.createAccumulator();
+    expect(accumulator.bandCount, equals(kSlugDefaultBandCount));
+    expect(() => SlugAtlasAccumulator(bandCount: 0), throwsArgumentError);
+    expect(() => accumulator.contains(SlugGlyphKey(1, 1)), step1Matcher);
+    expect(() => accumulator.append(face, const [1, 2]), step1Matcher);
+    expect(() => accumulator.snapshot(), step1Matcher);
 
     final emptyAtlas = SlugAtlas(
       glyphs: const {},
@@ -64,7 +87,7 @@ void main() {
       bandCount: kSlugDefaultBandCount,
     );
     const entry = SlugGlyphEntry(
-      glyphId: 1,
+      key: SlugGlyphKey.raw(1, 7),
       minX: 0,
       minY: 0,
       maxX: 1,
@@ -78,12 +101,13 @@ void main() {
       bandOffsetY: 0,
       curveCount: 0,
     );
+    expect(entry.faceId, equals(1));
+    expect(entry.glyphId, equals(7));
+
     final evaluator = SlugCpuEvaluator(emptyAtlas);
     expect(
       () => evaluator.rasterizeGlyph(entry, width: 16, height: 16),
-      throwsA(
-        isA<UnimplementedError>().having((e) => e.message, 'message', 'Step 1'),
-      ),
+      step1Matcher,
     );
   });
 

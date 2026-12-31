@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
 
+import 'slug_glyph_key.dart';
+
 /// Fixed width in texels required by Slug's 12-bit row-wrapping shader math.
 const int kSlugAtlasWidth = 4096;
 
@@ -11,9 +13,9 @@ const int kSlugDefaultBandCount = 16;
 /// Metadata for a single glyph packed into a [SlugAtlas].
 @immutable
 final class SlugGlyphEntry {
-  /// Creates a baked glyph metadata entry.
+  /// Creates a baked glyph metadata entry keyed by [key].
   const SlugGlyphEntry({
-    required this.glyphId,
+    required this.key,
     required this.minX,
     required this.minY,
     required this.maxX,
@@ -28,8 +30,14 @@ final class SlugGlyphEntry {
     required this.curveCount,
   });
 
-  /// Glyph identifier within its font face.
-  final int glyphId;
+  /// Composite `(faceId, glyphId)` key uniquely identifying this glyph.
+  final SlugGlyphKey key;
+
+  /// Font face identifier unpacked from [key].
+  int get faceId => key.faceId;
+
+  /// OpenType glyph identifier unpacked from [key].
+  int get glyphId => key.glyphId;
 
   /// Padded em-space bounding box minimum X.
   final double minX;
@@ -71,7 +79,109 @@ final class SlugGlyphEntry {
   bool get isEmpty => curveCount == 0;
 }
 
-/// GPU-ready packed Lengyel Slug curve and band atlas textures.
+/// Dirty row ranges produced when appending new glyphs to a [SlugAtlas].
+///
+/// GPU backends use these half-open row intervals `[start, end)` to perform
+/// partial `copyBufferToTexture` / `texSubImage2D` uploads without re-uploading
+/// unchanged atlas rows.
+@immutable
+final class SlugAtlasDelta {
+  /// Creates an atlas delta describing newly appended glyphs and dirty rows.
+  const SlugAtlasDelta({
+    required this.startCurveRow,
+    required this.endCurveRow,
+    required this.startBandRow,
+    required this.endBandRow,
+    required this.addedKeys,
+    this.curveTextureResized = false,
+    this.bandTextureResized = false,
+  }) : assert(startCurveRow >= 0, 'startCurveRow must be non-negative.'),
+       assert(
+         endCurveRow >= startCurveRow,
+         'endCurveRow must be >= startCurveRow.',
+       ),
+       assert(startBandRow >= 0, 'startBandRow must be non-negative.'),
+       assert(
+         endBandRow >= startBandRow,
+         'endBandRow must be >= startBandRow.',
+       );
+
+  /// No-op delta returned when every requested glyph was already baked.
+  static const SlugAtlasDelta empty = SlugAtlasDelta(
+    startCurveRow: 0,
+    endCurveRow: 0,
+    startBandRow: 0,
+    endBandRow: 0,
+    addedKeys: [],
+  );
+
+  /// First modified row (inclusive) in `u_curveTex`.
+  final int startCurveRow;
+
+  /// End modified row (exclusive) in `u_curveTex`.
+  final int endCurveRow;
+
+  /// First modified row (inclusive) in `u_bandTex`.
+  final int startBandRow;
+
+  /// End modified row (exclusive) in `u_bandTex`.
+  final int endBandRow;
+
+  /// Newly added composite glyph keys included in this delta.
+  final List<SlugGlyphKey> addedKeys;
+
+  /// Whether `u_curveTex` height grew and requires GPU texture reallocation.
+  final bool curveTextureResized;
+
+  /// Whether `u_bandTex` height grew and requires GPU texture reallocation.
+  final bool bandTextureResized;
+
+  /// Number of dirty rows in `u_curveTex`.
+  int get dirtyCurveRowCount => endCurveRow - startCurveRow;
+
+  /// Number of dirty rows in `u_bandTex`.
+  int get dirtyBandRowCount => endBandRow - startBandRow;
+
+  /// Whether no new glyphs were added.
+  bool get isEmpty => addedKeys.isEmpty;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    if (other is! SlugAtlasDelta ||
+        other.startCurveRow != startCurveRow ||
+        other.endCurveRow != endCurveRow ||
+        other.startBandRow != startBandRow ||
+        other.endBandRow != endBandRow ||
+        other.curveTextureResized != curveTextureResized ||
+        other.bandTextureResized != bandTextureResized ||
+        other.addedKeys.length != addedKeys.length) {
+      return false;
+    }
+    for (var i = 0; i < addedKeys.length; i++) {
+      if (other.addedKeys[i] != addedKeys[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    startCurveRow,
+    endCurveRow,
+    startBandRow,
+    endBandRow,
+    curveTextureResized,
+    bandTextureResized,
+    Object.hashAll(addedKeys),
+  );
+}
+
+/// GPU-ready packed Lengyel Slug curve and band atlas textures keyed across
+/// multiple font faces and variable-font instances.
 @immutable
 final class SlugAtlas {
   /// Creates a packed Slug atlas.
@@ -87,8 +197,8 @@ final class SlugAtlas {
     required this.bandCount,
   });
 
-  /// Map from HarfBuzz glyph ID to baked [SlugGlyphEntry].
-  final Map<int, SlugGlyphEntry> glyphs;
+  /// Map from composite `(faceId, glyphId)` [SlugGlyphKey] to [SlugGlyphEntry].
+  final Map<SlugGlyphKey, SlugGlyphEntry> glyphs;
 
   /// `RGBA32F` texels (`4 * curveTexWidth * curveTexHeight` floats).
   ///

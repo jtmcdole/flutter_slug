@@ -63,9 +63,9 @@ Measured in `apps/gallery_bench` using `SlugTelemetryController` and Perfetto `T
 
 | Step | Focus | Exit Criteria |
 | :--- | :--- | :--- |
-| Step 0 | Bootstrap | Workspace layout, specs, typed value APIs and stubs, test fonts, `SlugGoldenComparator`, smoke golden on Impeller and Chrome Wasm, and Ubuntu CI. |
-| Step 1 | HarfBuzz and Slug baker | `harfbuzz_ffi` (IO) and `harfbuzz.wasm` (Web) shaping with variations and features, outline extraction, 16-band 4096-wide `SlugAtlasBaker`, and `SlugCpuEvaluator` parity tests. |
-| Step 2 | Flat and Planar3D GPU pipeline | Single-source GLSL shaders obeying all four GPU invariants, `hook/build.dart` shaderbundle build, 4-slot color ring, WebGL2 `OffscreenCanvas`, and text goldens on Impeller and Chrome Wasm. |
+| Step 0 | Bootstrap | Workspace layout, specs, typed value APIs and stubs (multi-face `SlugGlyphKey`, `SlugFontChain`, incremental `SlugAtlasDelta`, color emoji and ligature hit-test contracts), test fonts, `SlugGoldenComparator`, smoke golden on Impeller and Chrome Wasm, and Ubuntu CI. |
+| Step 1 | HarfBuzz, multi-face baking, and color extraction | `harfbuzz_ffi` (IO) and `harfbuzz.wasm` (Web) shaping with variations, features, and `SlugFontChain` fallback, monotonic `faceId` assignment, `COLRv0`/`COLRv1`/`sbix`/`CBDT` color emoji extraction, incremental `SlugAtlasAccumulator` with `SlugAtlasDelta` dirty rows, ligature-aware `SlugTextLayout` hit-testing, and `SlugCpuEvaluator` parity tests. |
+| Step 2 | Flat, Planar3D, and Color Emoji GPU pipeline | Single-source GLSL shaders obeying all four GPU invariants, `hook/build.dart` shaderbundle build, 4-slot color ring, incremental `uploadAtlasDelta`, `COLRv0`/`COLRv1` vector color layers + `sbix`/`CBDT` PNG fallback compositing, WebGL2 `OffscreenCanvas`, and text + emoji goldens on Impeller and Chrome Wasm. |
 | Step 3 | Geometric deformers and stencil | Closed-form GLSL `(worldPos, normal, jacobian)` for `cylinderFold`, `curvedPanel`, and `wave`, `LOD0`/`LOD1` meshes, front-to-back stencil culling, and deformer goldens. |
-| Step 4 | Motion, caching, and widgets | `SlugGlyphMotionModifier` cluster transforms, `SlugTuning.autoRetained` caching, debug overlays, and full `SlugText` widget integration. |
-| Step 5 | Benchmarks and release | `apps/gallery_bench` showcase, Perfetto latency sweeps, memory soak checks, `dart doc` validation, and release checklist. |
+| Step 4 | Motion, caching, selection, and widgets | `SlugGlyphMotionModifier` cluster transforms, `SlugTuning.autoRetained` caching, ligature-aware caret and selection hit-testing wired into `SlugText`, and debug overlays. |
+| Step 5 | Benchmarks and release | `apps/gallery_bench` showcase (variable fonts, ligatures, color emojis, deformers), Perfetto latency sweeps, memory soak checks, `dart doc` validation, and release checklist. |

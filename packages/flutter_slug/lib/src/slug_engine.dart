@@ -20,9 +20,17 @@ final class SlugEngine {
     throw UnimplementedError('Step 1');
   }
 
-  /// Stages a baked [SlugAtlas] into GPU VRAM (`RGBA32F` curve texture +
-  /// `RGBA8` band texture).
+  /// Stages a complete baked [SlugAtlas] into GPU VRAM (`RGBA32F` curve texture
+  /// + `RGBA8` band texture).
   void uploadAtlas(SlugAtlas atlas) {
+    throw UnimplementedError('Step 1');
+  }
+
+  /// Uploads only the dirty curve and band row ranges recorded in [delta] from
+  /// [atlas] (`texSubImage2D` / `copyBufferToTexture`), reallocating only when
+  /// [SlugAtlasDelta.curveTextureResized] or [SlugAtlasDelta.bandTextureResized]
+  /// is set.
+  void uploadAtlasDelta(SlugAtlas atlas, SlugAtlasDelta delta) {
     throw UnimplementedError('Step 1');
   }
 

@@ -4,7 +4,7 @@ This document defines the public Dart API contracts for `packages/slug_font` and
 
 ## 1. Package `slug_font` (Pure Dart)
 
-`slug_font` has zero Flutter SDK dependency and runs on Dart VM (via `harfbuzz_ffi`) and Web/Wasm (via `harfbuzz.wasm` and `dart:js_interop`).
+`slug_font` has zero Flutter SDK dependency and runs on Dart VM (via `harfbuzz_ffi`) and Web/Wasm (via `harfbuzz.wasm`, `dart:js_interop`, and `package:web`).
 
 ### 1.1 `OpenTypeTag`
 
@@ -28,12 +28,33 @@ Packing follows HarfBuzz's big-endian layout:
 Validation rules:
 - Length must be exactly 4 ASCII characters.
 - Each byte must be printable ASCII in `0x20..0x7E`.
-- Trailing spaces are valid (`'a   '`), but leading spaces, all spaces, or interior spaces after a non-space character (`'a b '`) are rejected with `ArgumentError`.
-- Because `b0 <= 0x7E`, `hbTag` stays within positive signed 32-bit integers (`<= 0x7E7E7E7E`) across VM, dart2js, and dart2wasm.
+- Trailing spaces are valid (`'a   '`), while leading spaces, all spaces, or interior spaces after a non-space character (`'a b '`) throw `ArgumentError`.
+- Because `b0 <= 0x7E`, `hbTag` stays within positive signed 32-bit integers (`<= 0x7E7E7E7E`) across VM, `dart2js`, and `dart2wasm`.
 
 Built-in `static const` axis tags cover `wght`, `wdth`, `opsz`, `slnt`, `ital`, and `grad`. Built-in feature tags cover `kern`, `liga`, `clig`, `dlig`, `hlig`, `smcp`, `zero`, `lnum`, `onum`, `pnum`, and `tnum`.
 
-### 1.2 `SlugFontVariation`
+### 1.2 `SlugGlyphKey` (Multi-Face Composite Key)
+
+A single `int glyphId` collides when a shared atlas mixes primary fonts, fallback scripts, color emoji faces, and variable-weight sibling instances. `SlugGlyphKey` packs `(faceId, glyphId)` into a 31-bit SMI-safe positive integer across Dart VM, `dart2wasm`, and `dart2js`:
+
+```dart
+extension type const SlugGlyphKey._(int packed) {
+  static const int maxFaceId = 0x7FFF;   // 15 bits (0..32767)
+  static const int maxGlyphId = 0xFFFF;  // 16 bits (OpenType uint16 0..65535)
+
+  const SlugGlyphKey.raw(int faceId, int glyphId);
+  factory SlugGlyphKey(int faceId, int glyphId);
+  factory SlugGlyphKey.fromPacked(int packed);
+
+  int get faceId;
+  int get glyphId;
+  String describe();
+}
+```
+
+Packing formula: `((faceId & 0x7FFF) << 16) | (glyphId & 0xFFFF)` (`0..0x7FFFFFFF`).
+
+### 1.3 `SlugFontVariation`
 
 Typed variable-font axis coordinate (`final class`) with value equality.
 
@@ -52,7 +73,7 @@ final class SlugFontVariation {
 }
 ```
 
-### 1.3 `SlugFontFeatures` and `SlugOpenTypeFeature`
+### 1.4 `SlugFontFeatures` and `SlugOpenTypeFeature`
 
 Typed OpenType feature switches without string keys.
 
@@ -103,19 +124,11 @@ final class SlugFontFeatures {
     this.extras = const [],
   });
 
-  final SlugLigatureMode ligatures;
-  final SlugNumericFigure numericFigure;
-  final bool kerning;
-  final bool smallCaps;
-  final bool slashedZero;
-  final List<SlugOpenTypeFeature> extras;
-
-  /// Compiles structured fields and [extras] into ordered HarfBuzz features.
   List<SlugOpenTypeFeature> toOpenTypeFeatures();
 }
 ```
 
-### 1.4 Shaping, Outline, and Atlas Types
+### 1.5 Shaping, Multi-Face Atlas, and Incremental Deltas
 
 - `enum SlugTextDirection { auto, ltr, rtl, ttb, btt }`
 - `final class SlugShapingOptions`: holds `direction`, optional `OpenTypeTag? script`, optional BCP 47 `String? language`, and `SlugFontFeatures features`.
@@ -123,21 +136,45 @@ final class SlugFontFeatures {
 - `final class SlugShapedGlyph`: `int glyphId`, `int cluster`, `double xAdvance`, `double yAdvance`, `double xOffset`, `double yOffset` (normalized em units).
 - `final class SlugQuadraticBezier`: control points `(x1, y1, x2, y2, x3, y3)` in normalized Y-up em-space.
 - `final class SlugGlyphOutline`: `int glyphId`, `List<SlugQuadraticBezier> curves`, bounds `(minX, minY, maxX, maxY)`.
-- `final class SlugGlyphEntry`: baked atlas bounds, `bandOriginX`, `bandOriginY`, `bandCount`, `bandScaleX`, `bandScaleY`, `bandOffsetX`, `bandOffsetY`, `curveCount`.
-- `final class SlugAtlas`: `Map<int, SlugGlyphEntry> glyphs`, `Float32List curveData` (`RGBA32F`, width `4096`), `Uint8List bandData` (`RGBA8`, width `4096`), dimensions, `totalCurves`, `bandCount`.
+- `final class SlugGlyphEntry`: keyed by `SlugGlyphKey key` (with `faceId` and `glyphId` getters), padded bounds, `bandOriginX`, `bandOriginY`, `bandCount`, band scale/offset, and `curveCount`.
+- `final class SlugAtlas`: `Map<SlugGlyphKey, SlugGlyphEntry> glyphs`, `Float32List curveData` (`RGBA32F`, width `4096`), `Uint8List bandData` (`RGBA8`, width `4096`), dimensions, `totalCurves`, `bandCount`.
+- `final class SlugAtlasDelta`: half-open dirty row ranges `[startCurveRow, endCurveRow)` and `[startBandRow, endBandRow)`, `List<SlugGlyphKey> addedKeys`, and `curveTextureResized` / `bandTextureResized` flags so newly discovered glyphs or emojis upload incrementally without full-atlas re-uploads.
 
-### 1.5 Engine Stub Interfaces (Implemented in Step 1)
+### 1.6 Font Face, Fallback Chain, Color Emojis, and Hit-Testing Contracts
 
 - `abstract interface class SlugFontFace`:
   - `static Future<SlugFontFace> loadFromBytes(Uint8List bytes, {List<SlugFontVariation> variations = const []})`
+  - `int get faceId` (monotonic per loaded face and per `withVariations(...)` sibling)
   - `SlugFontMetrics get metrics`
   - `List<SlugFontVariation> get variations`
+  - `bool hasGlyph(int rune, {int? variationSelector})`
   - `List<SlugShapedGlyph> shape(String text, {SlugShapingOptions options = const SlugShapingOptions()})`
   - `SlugGlyphOutline extractOutline(int glyphId)`
+  - `SlugColorGlyphFormat colorGlyphFormat(int glyphId)`
+  - `SlugColorGlyph? extractColorGlyph(int glyphId, {int paletteIndex = 0})`
   - `SlugFontFace withVariations(List<SlugFontVariation> variations)`
   - `void dispose()`
-- `final class SlugAtlasBaker`: `SlugAtlas bake(SlugFontFace font, Iterable<int> glyphIds)` (default `bandCount = 16`).
+- `final class SlugFontChain`:
+  - Non-empty ordered list of `[primary, ...fallbacks]` (`SlugFontChain({required SlugFontFace primary, List<SlugFontFace> fallbacks = const []})`, `.single(SlugFontFace)`, `.fromFaces(List<SlugFontFace>)`).
+  - `SlugFontFace? resolveFaceForRune(int rune, {int? variationSelector})`.
+  - Never disposes caller-owned faces.
+- `final class SlugAtlasAccumulator` and `final class SlugAtlasBaker`:
+  - `SlugAtlasAccumulator`: stateful multi-face builder exposing `contains(SlugGlyphKey)`, `append(SlugFontFace font, Iterable<int> glyphIds) -> SlugAtlasDelta`, and `snapshot() -> SlugAtlas`.
+  - `SlugAtlasBaker`: `createAccumulator()`, batch `bake(SlugFontFace font, Iterable<int> glyphIds)`, and `bakeMultiFace(...)`.
 - `final class SlugCpuEvaluator`: `List<List<double>> rasterizeGlyph(SlugGlyphEntry glyph, {required int width, required int height})`.
+- **Unicode Color Emojis (`color_glyph.dart`):**
+  - `enum SlugColorGlyphFormat { monochromeOutline, colrV0Layers, colrV1PaintGraph, bitmapPng }`
+  - `final class SlugRgbaColor` (pure-Dart 8-bit RGBA without `dart:ui`)
+  - Sealed `SlugColorGlyph`:
+    - `SlugColrV0Glyph` (`List<SlugColorLayer>` referencing Slug atlas `SlugGlyphKey` contours + `CPAL` or foreground color)
+    - `SlugColrV1Glyph` (`List<SlugColrV1Paint>` sealed over solid, linear/radial/sweep gradients with `SlugColorStop`/`SlugGradientExtend`, and `SlugCompositeMode` blends)
+    - `SlugBitmapGlyph` (`sbix` and `CBDT`/`CBLC` PNG strike fallback bytes, dimensions, bearings, and `ppem`)
+- **Ligature-Aware Cluster and Caret Hit-Testing (`hit_testing.dart`):**
+  - `enum SlugTextAffinity { upstream, downstream }`
+  - `final class SlugTextCluster`: UTF-16 span `[utf16Start, utf16End)`, glyph span, layout bounds, `ligatureComponentCount` (`>= 2` for ligatures such as `fi`, `ffi`, `!==`), and `isRtl`.
+  - `final class SlugCaretPosition`: `utf16Offset`, `affinity`, `x`, `topY`, `bottomY`.
+  - `final class SlugHitTestResult`: `caret`, `clusterIndex`, `ligatureComponentIndex`, `isInsideGlyphBounds`.
+  - `abstract interface class SlugTextLayout`: `clusters`, `hitTest(localX, localY)`, `caretForOffset(utf16Offset, {affinity})`, and `selectionBoxesForRange(startUtf16, endUtf16)`.
 
 ## 2. Package `flutter_slug` (Flutter GPU + WebGL2)
 
@@ -236,19 +273,6 @@ final class SlugFrameSample {
   });
 }
 
-final class SlugLatencyPercentiles {
-  const SlugLatencyPercentiles({required this.p50Ms, required this.p95Ms, required this.p99Ms});
-}
-
-final class SlugTelemetrySummary {
-  const SlugTelemetrySummary({
-    required this.sampleCount,
-    required this.cpuEncode,
-    required this.gpuTime,
-    required this.meshBuild,
-  });
-}
-
 final class SlugTelemetryController extends ChangeNotifier {
   SlugTelemetryController({int capacity = 2048});
 
@@ -278,6 +302,6 @@ Standard `dart:developer` `Timeline` span names (`SlugTimelineSpans`):
 
 ### 2.5 Styling, Engine, and Widget Stubs (Implemented in Steps 1 and 2)
 
-- `final class SlugTextStyle`: holds `SlugFontFace font`, `double fontSize`, `Color color`, `List<SlugFontVariation> variations`, `SlugFontFeatures features`, `double? lineHeight`, `double letterSpacing`.
-- `final class SlugEngine`: owns GPU backend pipelines, atlas textures, bounded 4-slot color ring, and LRU mesh cache. Entry points throw `UnimplementedError('Step 1')` until backend bring-up begins.
+- `final class SlugTextStyle`: accepts either `SlugFontFace? font` or `SlugFontChain? fontChain` (mutually exclusive, normalizing internally to `fontChain`), `double fontSize`, `Color color`, `List<SlugFontVariation> variations`, `SlugFontFeatures features`, `double? lineHeight`, `double letterSpacing`, and `int colorPaletteIndex`.
+- `final class SlugEngine`: owns GPU backend pipelines, atlas textures (`uploadAtlas` and incremental `uploadAtlasDelta`), bounded 4-slot color ring, and LRU mesh cache. Entry points throw `UnimplementedError('Step 1')` until backend bring-up begins.
 - `final class SlugText extends StatelessWidget`: declarative Flutter widget accepting `String text`, `SlugTextStyle style`, `SlugDeformer deformer = const .flat()`, `SlugGlyphMotionModifier motion = const .none()`, `SlugTuning tuning = .autoRetained`, and optional `SlugTelemetryController? telemetry`.

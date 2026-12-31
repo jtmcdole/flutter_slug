@@ -4,18 +4,29 @@ import 'package:meta/meta.dart';
 import 'package:slug_font/slug_font.dart';
 
 /// Strongly-typed styling specification for GPU-rendered Slug typography.
+///
+/// Accepts either a single [font] or an ordered [fontChain] (for script,
+/// symbol, and color emoji fallbacks) and normalizes internally to [fontChain].
 @immutable
 final class SlugTextStyle {
-  /// Creates a text style backed by [font] at logical [fontSize].
+  /// Creates a text style from either [font] or [fontChain] at logical
+  /// [fontSize].
+  ///
+  /// Throws an [ArgumentError] if neither or both of [font] and [fontChain]
+  /// are provided, or if [fontSize], [lineHeight], [letterSpacing], or
+  /// [colorPaletteIndex] are invalid.
   SlugTextStyle({
-    required this.font,
+    SlugFontFace? font,
+    SlugFontChain? fontChain,
     required this.fontSize,
     this.color = const Color(0xFF1E1A16),
     List<SlugFontVariation> variations = const [],
     this.features = const SlugFontFeatures(),
     this.lineHeight,
     this.letterSpacing = 0.0,
-  }) : variations = List<SlugFontVariation>.unmodifiable(variations) {
+    this.colorPaletteIndex = 0,
+  }) : fontChain = _resolveChain(font, fontChain),
+       variations = List<SlugFontVariation>.unmodifiable(variations) {
     if (!fontSize.isFinite || fontSize <= 0.0) {
       throw ArgumentError.value(
         fontSize,
@@ -37,26 +48,56 @@ final class SlugTextStyle {
         'Must be finite.',
       );
     }
+    if (colorPaletteIndex < 0) {
+      throw ArgumentError.value(
+        colorPaletteIndex,
+        'colorPaletteIndex',
+        'Must be non-negative.',
+      );
+    }
   }
 
-  /// Loaded HarfBuzz font face used for shaping and outline extraction.
-  final SlugFontFace font;
+  static SlugFontChain _resolveChain(
+    SlugFontFace? font,
+    SlugFontChain? fontChain,
+  ) {
+    if (font != null && fontChain != null) {
+      throw ArgumentError('Provide either font or fontChain, not both.');
+    }
+    if (fontChain != null) {
+      return fontChain;
+    }
+    if (font != null) {
+      return SlugFontChain.single(font);
+    }
+    throw ArgumentError('Either font or fontChain must be provided.');
+  }
+
+  /// Normalized primary + fallback font chain used for shaping and emoji
+  /// resolution.
+  final SlugFontChain fontChain;
+
+  /// Primary font face (convenience alias for `fontChain.primary`).
+  SlugFontFace get primaryFont => fontChain.primary;
 
   /// Font size in logical pixels.
   final double fontSize;
 
-  /// Ink color applied to rendered glyphs.
+  /// Ink color applied to rendered glyphs and `COLR` foreground layers.
   final Color color;
 
-  /// Variable-font axis overrides applied to [font].
+  /// Variable-font axis overrides applied to [fontChain].
   final List<SlugFontVariation> variations;
 
   /// Structured OpenType feature configuration.
   final SlugFontFeatures features;
 
-  /// Optional line-height multiplier (defaults to the font's normalized metrics).
+  /// Optional line-height multiplier (defaults to the primary font's metrics).
   final double? lineHeight;
 
   /// Extra horizontal tracking in logical pixels added between clusters.
   final double letterSpacing;
+
+  /// Active OpenType `CPAL` palette index for `COLRv0`/`COLRv1` color emojis.
+  final int colorPaletteIndex;
 }
