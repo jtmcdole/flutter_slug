@@ -66,8 +66,7 @@ List<({int utf16Start, int utf16End})> segmentGraphemeClusters(String text) {
       spans.add((utf16Start: clusterStart, utf16End: i));
       clusterStart = i;
       riOddCount = currProp == _GraphemeProp.regionalIndicator ? 1 : 0;
-      inExtendedPictographic =
-          currProp == _GraphemeProp.extendedPictographic;
+      inExtendedPictographic = currProp == _GraphemeProp.extendedPictographic;
     } else {
       if (currProp == _GraphemeProp.regionalIndicator) {
         riOddCount++;

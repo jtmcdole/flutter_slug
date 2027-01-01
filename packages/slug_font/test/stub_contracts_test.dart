@@ -49,10 +49,7 @@ final class _FakeFontFace implements SlugFontFace {
 
 void main() {
   test('validates arguments and empty-glyph behavior across Step 1 APIs', () {
-    expect(
-      () => SlugFontFace.loadFromBytes(Uint8List(0)),
-      throwsArgumentError,
-    );
+    expect(() => SlugFontFace.loadFromBytes(Uint8List(0)), throwsArgumentError);
 
     final face = _FakeFontFace(1);
     final baker = SlugAtlasBaker();

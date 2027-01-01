@@ -59,6 +59,9 @@ jobs:
             exit 1
           fi
 
+      - name: Verify Dart formatting
+        run: dart format --output=none --set-exit-if-changed packages apps
+
       - name: Run static analysis across workspace
         run: dart analyze
 

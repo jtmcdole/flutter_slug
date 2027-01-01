@@ -210,13 +210,9 @@ final class SlugEngineBackend {
        _spriteMotionTexSlot = spritePipeline.vertexShader.getUniformSlot(
          'u_motionTex',
        ),
-       _curveTexSlot = slugPipeline.fragmentShader.getUniformSlot(
-         'u_curveTex',
-       ),
+       _curveTexSlot = slugPipeline.fragmentShader.getUniformSlot('u_curveTex'),
        _bandTexSlot = slugPipeline.fragmentShader.getUniformSlot('u_bandTex'),
-       _paintTexSlot = slugPipeline.fragmentShader.getUniformSlot(
-         'u_paintTex',
-       ),
+       _paintTexSlot = slugPipeline.fragmentShader.getUniformSlot('u_paintTex'),
        _spriteTexSlot = spritePipeline.fragmentShader.getUniformSlot(
          'u_spriteAtlas',
        ),
@@ -626,7 +622,11 @@ final class SlugEngineBackend {
       final stage = gpu.gpuContext.createDeviceBufferWithCopy(bytes);
       final cmd = gpu.gpuContext.createCommandBuffer();
       cmd.copyBufferToTexture(
-        gpu.BufferView(stage, offsetInBytes: 0, lengthInBytes: stage.sizeInBytes),
+        gpu.BufferView(
+          stage,
+          offsetInBytes: 0,
+          lengthInBytes: stage.sizeInBytes,
+        ),
         gpu.TextureRegion(tex),
       );
       cmd.submit();
@@ -1294,14 +1294,14 @@ final class SlugEngineBackend {
         plan.subPasses.length,
         null,
       );
-      final subPassMotions =
-          List<({int baseCluster, int clusterCount})>.filled(
-            plan.subPasses.length,
-            (baseCluster: 0, clusterCount: 0),
-          );
+      final subPassMotions = List<({int baseCluster, int clusterCount})>.filled(
+        plan.subPasses.length,
+        (baseCluster: 0, clusterCount: 0),
+      );
       final subPassDecors =
-          List<({Float32List vertices, Uint32List indices, int triangleCount})?>
-              .filled(plan.subPasses.length, null);
+          List<
+            ({Float32List vertices, Uint32List indices, int triangleCount})?
+          >.filled(plan.subPasses.length, null);
 
       _motionTable.reset();
       final atlas = _uploadedAtlas;
@@ -2062,7 +2062,11 @@ final class SlugEngineBackend {
       final stage = gpu.gpuContext.createDeviceBufferWithCopy(sliceBytes);
       final cmd = gpu.gpuContext.createCommandBuffer();
       cmd.copyBufferToTexture(
-        gpu.BufferView(stage, offsetInBytes: 0, lengthInBytes: stage.sizeInBytes),
+        gpu.BufferView(
+          stage,
+          offsetInBytes: 0,
+          lengthInBytes: stage.sizeInBytes,
+        ),
         gpu.TextureRegion(
           _motionTexture,
           x: 0,

@@ -219,13 +219,7 @@ final class SlugPaintTable {
     for (var i = 0; i < stopCount; i++) {
       final s = stops[i];
       // Store premultiplied RGBA so fragment shader mixes directly per COLRv1.
-      writeTexel(
-        baseTexel + 4 + i * 2,
-        s.r * s.a,
-        s.g * s.a,
-        s.b * s.a,
-        s.a,
-      );
+      writeTexel(baseTexel + 4 + i * 2, s.r * s.a, s.g * s.a, s.b * s.a, s.a);
       writeTexel(baseTexel + 4 + i * 2 + 1, s.offset, 0.0, 0.0, 0.0);
     }
 

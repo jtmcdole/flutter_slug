@@ -111,7 +111,11 @@ void main() {
           expect(grid16[0][0], lessThan(0.02), reason: 'TL exterior of "$ch"');
           expect(grid16[0][39], lessThan(0.02), reason: 'TR exterior of "$ch"');
           expect(grid16[39][0], lessThan(0.02), reason: 'BL exterior of "$ch"');
-          expect(grid16[39][39], lessThan(0.02), reason: 'BR exterior of "$ch"');
+          expect(
+            grid16[39][39],
+            lessThan(0.02),
+            reason: 'BR exterior of "$ch"',
+          );
 
           var solidPixels = 0;
           var maxCov = 0.0;

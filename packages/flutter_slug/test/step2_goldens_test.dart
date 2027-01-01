@@ -10,76 +10,77 @@ import 'test_font_loader.dart';
 
 void main() {
   group('Step 2 Cross-GPU Goldens (Impeller + Chrome Wasm)', () {
-    testWidgets('step2_flat_serif_ligatures: EBGaramond 1x and 4x magnification', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(640, 280);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+    testWidgets(
+      'step2_flat_serif_ligatures: EBGaramond 1x and 4x magnification',
+      (tester) async {
+        tester.view.physicalSize = const Size(640, 280);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
 
-      final ebBytes = await tester.runAsync(
-        () => loadSlugTestFontBytes('EBGaramond.ttf'),
-      );
-      final eb = await tester.runAsync(
-        () => SlugFontFace.loadFromBytes(ebBytes!),
-      );
-      final engine = await tester.runAsync(() => SlugEngine.create());
-      addTearDown(() {
-        engine!.dispose();
-        eb!.dispose();
-      });
+        final ebBytes = await tester.runAsync(
+          () => loadSlugTestFontBytes('EBGaramond.ttf'),
+        );
+        final eb = await tester.runAsync(
+          () => SlugFontFace.loadFromBytes(ebBytes!),
+        );
+        final engine = await tester.runAsync(() => SlugEngine.create());
+        addTearDown(() {
+          engine!.dispose();
+          eb!.dispose();
+        });
 
-      const surfaceKey = Key('step2_flat_serif_ligatures');
-      await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: RepaintBoundary(
-            key: surfaceKey,
-            child: ColoredBox(
-              color: const Color(0xFFFAF6EE),
-              child: SizedBox(
-                width: 640,
-                height: 280,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SlugText(
-                        'The Maltese Falcon — office waffle',
-                        engine: engine,
-                        style: SlugTextStyle(
-                          font: eb,
-                          fontSize: 32.0,
-                          color: const Color(0xFF1E1A16),
+        const surfaceKey = Key('step2_flat_serif_ligatures');
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: RepaintBoundary(
+              key: surfaceKey,
+              child: ColoredBox(
+                color: const Color(0xFFFAF6EE),
+                child: SizedBox(
+                  width: 640,
+                  height: 280,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SlugText(
+                          'The Maltese Falcon — office waffle',
+                          engine: engine,
+                          style: SlugTextStyle(
+                            font: eb,
+                            fontSize: 32.0,
+                            color: const Color(0xFF1E1A16),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 18),
-                      // 4x magnified ligatures & em-dash (128px = 4 * 32px)
-                      SlugText(
-                        'ffi — ffl',
-                        engine: engine,
-                        style: SlugTextStyle(
-                          font: eb,
-                          fontSize: 128.0,
-                          color: const Color(0xFF1E1A16),
+                        const SizedBox(height: 18),
+                        // 4x magnified ligatures & em-dash (128px = 4 * 32px)
+                        SlugText(
+                          'ffi — ffl',
+                          engine: engine,
+                          style: SlugTextStyle(
+                            font: eb,
+                            fontSize: 128.0,
+                            color: const Color(0xFF1E1A16),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      await expectLater(
-        find.byKey(surfaceKey),
-        matchesGoldenFile('goldens/step2_flat_serif_ligatures.png'),
-      );
-    });
+        await expectLater(
+          find.byKey(surfaceKey),
+          matchesGoldenFile('goldens/step2_flat_serif_ligatures.png'),
+        );
+      },
+    );
 
     testWidgets(
       'step2_code_and_variations: FiraCode Light & Bold siblings in shared '
@@ -278,10 +279,7 @@ void main() {
                             SlugText(
                               '🔥❤️',
                               engine: engine,
-                              style: SlugTextStyle(
-                                font: tw,
-                                fontSize: 96.0,
-                              ),
+                              style: SlugTextStyle(font: tw, fontSize: 96.0),
                             ),
                             const SizedBox(width: 24),
                             SlugText(

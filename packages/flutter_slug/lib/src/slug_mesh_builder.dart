@@ -248,14 +248,7 @@ final class _Float32ListBuilder {
     _len = i + 16;
   }
 
-  void add6(
-    double v0,
-    double v1,
-    double v2,
-    double v3,
-    double v4,
-    double v5,
-  ) {
+  void add6(double v0, double v1, double v2, double v3, double v4, double v5) {
     _ensure(6);
     final i = _len;
     _buf[i + 0] = v0;
@@ -313,10 +306,7 @@ final class _Uint32ListBuilder {
 }
 
 final class _FlattenedColrV1Leaf {
-  const _FlattenedColrV1Leaf({
-    required this.paint,
-    required this.groupOpacity,
-  });
+  const _FlattenedColrV1Leaf({required this.paint, required this.groupOpacity});
 
   final SlugColrV1Paint paint;
   final double groupOpacity;
@@ -504,16 +494,19 @@ abstract final class SlugMeshBuilder {
     var vecQuads = 0;
     var vecBaseVert = 0;
 
-    final pendingSprites = <({
-      SlugSpriteRegion region,
-      double leftX,
-      double topY,
-      double rightX,
-      double bottomY,
-      double clusterIndex,
-      double pivotX,
-      double pivotY,
-    })>[];
+    final pendingSprites =
+        <
+          ({
+            SlugSpriteRegion region,
+            double leftX,
+            double topY,
+            double rightX,
+            double bottomY,
+            double clusterIndex,
+            double pivotX,
+            double pivotY,
+          })
+        >[];
 
     var visibleLayoutGlyphs = 0;
 

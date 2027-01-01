@@ -491,14 +491,16 @@ final class _SlugTextSurfaceState extends State<_SlugTextSurface> {
 
         final targetWidth = constraints.hasTightWidth
             ? constraints.maxWidth
-            : (layout.width + widget.contentOffset.dx)
-                  .ceilToDouble()
-                  .clamp(constraints.minWidth, constraints.maxWidth);
+            : (layout.width + widget.contentOffset.dx).ceilToDouble().clamp(
+                constraints.minWidth,
+                constraints.maxWidth,
+              );
         final targetHeight = constraints.hasTightHeight
             ? constraints.maxHeight
-            : (layout.height + widget.contentOffset.dy)
-                  .ceilToDouble()
-                  .clamp(constraints.minHeight, constraints.maxHeight);
+            : (layout.height + widget.contentOffset.dy).ceilToDouble().clamp(
+                constraints.minHeight,
+                constraints.maxHeight,
+              );
 
         final engine = _activeEngine;
         if (engine != null && !engine.isDisposed) {

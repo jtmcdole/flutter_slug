@@ -57,8 +57,5 @@ abstract final class StudioFontFileLoader {
   static VoidCallback attachWebDropListener({
     required ValueChanged<LoadedFontFile> onFontLoaded,
     required ValueChanged<String> onError,
-  }) => attachWebDropListenerImpl(
-    onFontLoaded: onFontLoaded,
-    onError: onError,
-  );
+  }) => attachWebDropListenerImpl(onFontLoaded: onFontLoaded, onError: onError);
 }

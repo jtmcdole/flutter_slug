@@ -90,9 +90,8 @@ final class BenchmarkSweepProgress {
   final String phaseLabel;
 
   /// Completion fraction in `0.0..1.0`.
-  double get fraction => totalFrames > 0
-      ? (completedFrames / totalFrames).clamp(0.0, 1.0)
-      : 0.0;
+  double get fraction =>
+      totalFrames > 0 ? (completedFrames / totalFrames).clamp(0.0, 1.0) : 0.0;
 }
 
 /// Drives an automated multi-deformer GPU benchmark sweep (default 600 frames)
@@ -223,7 +222,11 @@ final class GalleryBenchmarkRunner {
     _renderSweepStep(0, baseTuning, recordTelemetry: false);
     _renderSweepStep(totalFrames ~/ 4, baseTuning, recordTelemetry: false);
     _renderSweepStep(totalFrames ~/ 2, baseTuning, recordTelemetry: false);
-    _renderSweepStep((totalFrames * 3) ~/ 4, baseTuning, recordTelemetry: false);
+    _renderSweepStep(
+      (totalFrames * 3) ~/ 4,
+      baseTuning,
+      recordTelemetry: false,
+    );
 
     telemetry
       ..reset()

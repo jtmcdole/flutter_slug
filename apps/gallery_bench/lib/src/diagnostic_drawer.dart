@@ -251,9 +251,8 @@ final class StudioDiagnosticDrawer extends StatelessWidget {
                         ),
                       ),
                       value: tuning.opticalStemBoost,
-                      onChanged: (v) => onTuningChanged(
-                        tuning.copyWith(opticalStemBoost: v),
-                      ),
+                      onChanged: (v) =>
+                          onTuningChanged(tuning.copyWith(opticalStemBoost: v)),
                     ),
                   ],
                 ),

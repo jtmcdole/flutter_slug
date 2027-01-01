@@ -380,10 +380,7 @@ final class SlugAtlasAccumulator {
     int firstBandRow,
     int lastBandRow,
   })
-  _bakeGlyph({
-    required SlugGlyphKey key,
-    required SlugGlyphOutline outline,
-  }) {
+  _bakeGlyph({required SlugGlyphKey key, required SlugGlyphOutline outline}) {
     final minX = outline.minX - _bboxPadding;
     final minY = outline.minY - _bboxPadding;
     final maxX = outline.maxX + _bboxPadding;

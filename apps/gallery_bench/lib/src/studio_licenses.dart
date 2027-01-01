@@ -21,32 +21,26 @@ Stream<LicenseEntry> _loadBundledLicenses() async* {
   final oflText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.ofl11),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['EB Garamond', 'Fira Code', 'Noto Color Emoji'],
-    oflText,
-  );
+  yield LicenseEntryWithLineBreaks(const [
+    'EB Garamond',
+    'Fira Code',
+    'Noto Color Emoji',
+  ], oflText);
 
   final apacheText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.apache20),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['Twemoji Mozilla'],
-    apacheText,
-  );
+  yield LicenseEntryWithLineBreaks(const ['Twemoji Mozilla'], apacheText);
 
   final ccByText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.ccBy40),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['Twemoji Mozilla'],
-    ccByText,
-  );
+  yield LicenseEntryWithLineBreaks(const ['Twemoji Mozilla'], ccByText);
 
   final harfbuzzText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.mitHarfBuzz),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['HarfBuzz (harfbuzz.wasm)'],
-    harfbuzzText,
-  );
+  yield LicenseEntryWithLineBreaks(const [
+    'HarfBuzz (harfbuzz.wasm)',
+  ], harfbuzzText);
 }

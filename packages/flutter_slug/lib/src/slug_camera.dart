@@ -13,13 +13,11 @@ final class SlugCamera {
   ///
   /// When [center] is `null`, the camera focuses on the viewport midpoint
   /// `(logicalSize.width * 0.5, logicalSize.height * 0.5)`.
-  const SlugCamera({
-    this.zoom = 1.0,
-    this.center,
-  }) : assert(
-         zoom > 0.0 && zoom != double.infinity,
-         'zoom must be finite and positive.',
-       );
+  const SlugCamera({this.zoom = 1.0, this.center})
+    : assert(
+        zoom > 0.0 && zoom != double.infinity,
+        'zoom must be finite and positive.',
+      );
 
   /// Identity viewport camera (`zoom: 1.0`, centered on the viewport).
   const SlugCamera.identity() : zoom = 1.0, center = null;

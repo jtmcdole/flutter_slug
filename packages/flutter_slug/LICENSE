@@ -20,19 +20,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===============================================================================
-Third-Party Notices
-===============================================================================
+--------------------------------------------------------------------------------
 
-1. Slug Algorithm & Reference Shaders (Eric Lengyel / Terathon Software LLC)
-   `flutter_slug` implements GPU shaders and rendering pipelines based on Eric
-   Lengyel's Slug quadratic Bezier curve algorithm. U.S. Patent No. 10,373,352
-   has been dedicated to the public domain, and the Slug reference shaders
-   (https://github.com/EricLengyel/Slug) are dual-licensed under the MIT
-   License and the Apache License, Version 2.0.
-
-2. HarfBuzz & harfbuzzjs (via `slug_font` WebAssembly runtime)
-   On Web targets, `flutter_slug` bundles `packages/slug_font/src/wasm/harfbuzz.wasm`
-   (HarfBuzz v15.0.0 "Old MIT" license and `harfbuzzjs` MIT License,
-   Copyright (c) 2019-2026 The harfbuzzjs project authors). See `slug_font`'s
-   `LICENSE` and `lib/src/wasm/LICENSE` for full verbatim notices.
+Slug algorithm and reference shaders (Eric Lengyel / Terathon Software LLC):
+U.S. Patent 10,373,352 dedicated to the public domain; MIT / Apache-2.0.

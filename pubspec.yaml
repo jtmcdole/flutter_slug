@@ -35,6 +35,10 @@ melos:
 
         {new_package_versions}
   scripts:
+    format:check:
+      run: dart format --output=none --set-exit-if-changed packages apps
+      description: Verify Dart formatting across packages and apps.
+
     analyze:
       run: dart analyze
       description: Run static analysis across the workspace.

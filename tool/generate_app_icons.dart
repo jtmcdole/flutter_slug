@@ -109,10 +109,7 @@ void _generateAppIcons({
   }
 
   // 3. Linux 256x256 runner icon.
-  _writeBytes(
-    '${appDir.path}/linux/runner/app_icon.png',
-    renderStandard(256),
-  );
+  _writeBytes('${appDir.path}/linux/runner/app_icon.png', renderStandard(256));
 
   // 4. Web favicon + PWA icons + safe-zone maskable icons.
   _writeBytes('${appDir.path}/web/favicon.png', renderStandard(32));
@@ -226,7 +223,8 @@ double _sdSquircle(
   final gx = nx == 0.0 ? 0.0 : math.pow(nx, power - 1.0).toDouble();
   final gy = ny == 0.0 ? 0.0 : math.pow(ny, power - 1.0).toDouble();
   final gradNorm =
-      math.pow(f, (1.0 / power) - 1.0).toDouble() * math.sqrt(gx * gx + gy * gy);
+      math.pow(f, (1.0 / power) - 1.0).toDouble() *
+      math.sqrt(gx * gx + gy * gy);
   if (gradNorm < 1e-6) return (fPow - 1.0) * halfSize;
   return (fPow - 1.0) * halfSize / gradNorm;
 }
@@ -638,10 +636,7 @@ final class _MalteseReaderIconRenderer extends _IconRenderer {
             0.790,
             rowY - 0.012,
           );
-          final lineCov = _smoothCoverage(
-            math.min(dL, dR) - lineHalf,
-            fgPx,
-          );
+          final lineCov = _smoothCoverage(math.min(dL, dR) - lineHalf, fgPx);
           if (lineCov > 0.0) {
             over(_textHint.withAlpha(0.55), lineCov * pageCov * bgCov);
           }
@@ -735,10 +730,8 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
     final cx = 0.5 * (glyph.xMin + glyph.xMax);
     final cy = 0.5 * (glyph.yMin + glyph.yMax);
 
-    (double, double) mapPt(double x, double y) => (
-      0.50 + (x - cx) * scale,
-      0.515 - (y - cy) * scale,
-    );
+    (double, double) mapPt(double x, double y) =>
+        (0.50 + (x - cx) * scale, 0.515 - (y - cy) * scale);
 
     _curves = [
       for (final c in glyph.curves)
@@ -762,11 +755,10 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
       cy: 0.195,
       p1x: topApex.$1,
       p1y: topApex.$2,
-      curve: _QuadCurve.fromPoints(
-        upperLeftFlank,
-        (upperLeftFlank.$1 - 0.015, topApex.$2 + 0.005),
-        topApex,
-      ),
+      curve: _QuadCurve.fromPoints(upperLeftFlank, (
+        upperLeftFlank.$1 - 0.015,
+        topApex.$2 + 0.005,
+      ), topApex),
     );
 
     final lowerRightFlank = _nearestOnCurvePoint(0.69, 0.65);
@@ -778,11 +770,10 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
       cy: 0.815,
       p1x: bottomApex.$1,
       p1y: bottomApex.$2,
-      curve: _QuadCurve.fromPoints(
-        lowerRightFlank,
-        (lowerRightFlank.$1 + 0.015, bottomApex.$2 - 0.005),
-        bottomApex,
-      ),
+      curve: _QuadCurve.fromPoints(lowerRightFlank, (
+        lowerRightFlank.$1 + 0.015,
+        bottomApex.$2 - 0.005,
+      ), bottomApex),
     );
 
     // Compute glyph normalized bounding box for fast rejection outside bbox.
@@ -870,13 +861,15 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
           t2 = (b + disc) / a;
         }
         if ((code & 1) != 0) {
-          final xAt = (1.0 - t1) * (1.0 - t1) * c.x0 +
+          final xAt =
+              (1.0 - t1) * (1.0 - t1) * c.x0 +
               2.0 * (1.0 - t1) * t1 * c.cx +
               t1 * t1 * c.x1;
           if (xAt > x) winding += 1;
         }
         if ((code & 2) != 0) {
-          final xAt = (1.0 - t2) * (1.0 - t2) * c.x0 +
+          final xAt =
+              (1.0 - t2) * (1.0 - t2) * c.x0 +
               2.0 * (1.0 - t2) * t2 * c.cx +
               t2 * t2 * c.x1;
           if (xAt > x) winding -= 1;
@@ -884,14 +877,8 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
       }
 
       // Cheap AABB cull before exact cubic distance evaluation.
-      final dxBox = math.max(
-        math.max(c.minX - x, x - c.maxX),
-        0.0,
-      );
-      final dyBox = math.max(
-        math.max(c.minY - y, y - c.maxY),
-        0.0,
-      );
+      final dxBox = math.max(math.max(c.minX - x, x - c.maxX), 0.0);
+      final dyBox = math.max(math.max(c.minY - y, y - c.maxY), 0.0);
       if (dxBox * dxBox + dyBox * dyBox < minDist * minDist) {
         final d = _distToQuadBezier(x, y, c.x0, c.y0, c.cx, c.cy, c.x1, c.y1);
         if (d < minDist) minDist = d;
@@ -983,8 +970,12 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
     if (bgCov <= 0.0) return const _Color(0, 0, 0, 0);
 
     var bg = _Color.lerp(_bgTop, _bgBottom, _clamp01((v - 0.05) / 0.90));
-    final g1 = math.exp(-((u - 0.32) * (u - 0.32) + (v - 0.28) * (v - 0.28)) * 5.0);
-    final g2 = math.exp(-((u - 0.72) * (u - 0.72) + (v - 0.74) * (v - 0.74)) * 5.0);
+    final g1 = math.exp(
+      -((u - 0.32) * (u - 0.32) + (v - 0.28) * (v - 0.28)) * 5.0,
+    );
+    final g2 = math.exp(
+      -((u - 0.72) * (u - 0.72) + (v - 0.74) * (v - 0.74)) * 5.0,
+    );
     bg = _Color.lerp(bg, const _Color.hex(0x123856), g1 * 0.42);
     bg = _Color.lerp(bg, const _Color.hex(0x252154), g2 * 0.36);
     over(bg, bgCov);
@@ -1148,7 +1139,9 @@ final class _GalleryBenchIconRenderer extends _IconRenderer {
       }
       final dotCov = _smoothCoverage(cd - ctrlRadius, fgPx);
       if (dotCov > 0.0) {
-        final hi = _clamp01(1.0 - (fv - (triad.cy - ctrlRadius)) / (ctrlRadius * 2.0));
+        final hi = _clamp01(
+          1.0 - (fv - (triad.cy - ctrlRadius)) / (ctrlRadius * 2.0),
+        );
         final dotCol = _Color.lerp(_amber, _amberBright, hi * 0.75);
         over(dotCol, dotCov * bgCov);
       }

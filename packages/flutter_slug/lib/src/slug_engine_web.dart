@@ -687,7 +687,10 @@ final class SlugEngineBackend {
     return ubo;
   }
 
-  web.WebGLTexture? _create2DTexture({required int unit, required bool linear}) {
+  web.WebGLTexture? _create2DTexture({
+    required int unit,
+    required bool linear,
+  }) {
     final gl = _gl;
     final tex = gl.createTexture();
     final filter = linear
@@ -864,7 +867,8 @@ final class SlugEngineBackend {
       var reallocatedAny = false;
       var partialAny = false;
 
-      if (delta.curveTextureResized || atlas.curveTexHeight != _curveTexHeight) {
+      if (delta.curveTextureResized ||
+          atlas.curveTexHeight != _curveTexHeight) {
         gl.activeTexture(web.WebGL2RenderingContext.TEXTURE0);
         gl.bindTexture(web.WebGL2RenderingContext.TEXTURE_2D, _curveTexture);
         gl.texImage2D(
@@ -1125,14 +1129,14 @@ final class SlugEngineBackend {
         plan.subPasses.length,
         null,
       );
-      final subPassMotions =
-          List<({int baseCluster, int clusterCount})>.filled(
-            plan.subPasses.length,
-            (baseCluster: 0, clusterCount: 0),
-          );
+      final subPassMotions = List<({int baseCluster, int clusterCount})>.filled(
+        plan.subPasses.length,
+        (baseCluster: 0, clusterCount: 0),
+      );
       final subPassDecors =
-          List<({Float32List vertices, Uint32List indices, int triangleCount})?>
-              .filled(plan.subPasses.length, null);
+          List<
+            ({Float32List vertices, Uint32List indices, int triangleCount})?
+          >.filled(plan.subPasses.length, null);
 
       _motionTable.reset();
       final atlas = _uploadedAtlas;

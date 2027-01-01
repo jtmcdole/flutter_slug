@@ -52,52 +52,49 @@ Directory _resolvePackageRoot(String packageName) {
 }
 
 void runShaderAndAssetParityTests() {
-  test(
-    'web fallback GLSL sources match packages/flutter_slug/shaders/*.glsl '
-    'byte-for-byte and obey all hardware shader invariants',
-    () {
-      final flutterSlugRoot = _resolvePackageRoot('flutter_slug');
+  test('web fallback GLSL sources match packages/flutter_slug/shaders/*.glsl '
+      'byte-for-byte and obey all hardware shader invariants', () {
+    final flutterSlugRoot = _resolvePackageRoot('flutter_slug');
 
-      for (final entry in kSlugWebFallbackShaderSources.entries) {
-        final diskFile = File(
-          '${flutterSlugRoot.path}${Platform.pathSeparator}'
-          'shaders${Platform.pathSeparator}${entry.key}',
-        );
-        expect(
-          diskFile.existsSync(),
-          isTrue,
-          reason: 'Missing shader file ${diskFile.path}',
-        );
-        final diskContent = diskFile.readAsStringSync();
-        expect(
-          diskContent.contains('\r'),
-          isFalse,
-          reason: '${entry.key} must use Unix LF line endings',
-        );
-        expect(
-          entry.value,
-          equals(diskContent),
-          reason:
-              'Web fallback string for ${entry.key} drifted from '
-              'packages/flutter_slug/shaders/${entry.key}',
-        );
-      }
+    for (final entry in kSlugWebFallbackShaderSources.entries) {
+      final diskFile = File(
+        '${flutterSlugRoot.path}${Platform.pathSeparator}'
+        'shaders${Platform.pathSeparator}${entry.key}',
+      );
+      expect(
+        diskFile.existsSync(),
+        isTrue,
+        reason: 'Missing shader file ${diskFile.path}',
+      );
+      final diskContent = diskFile.readAsStringSync();
+      expect(
+        diskContent.contains('\r'),
+        isFalse,
+        reason: '${entry.key} must use Unix LF line endings',
+      );
+      expect(
+        entry.value,
+        equals(diskContent),
+        reason:
+            'Web fallback string for ${entry.key} drifted from '
+            'packages/flutter_slug/shaders/${entry.key}',
+      );
+    }
 
-      // Hardware Invariant #1: fwidth(v_emCoord) hoisted to top of main(),
-      // zero early returns inside main().
-      final slugFrag = kSlugWebFallbackShaderSources['slug_text.frag']!;
-      final mainIdx = slugFrag.indexOf('void main()');
-      expect(mainIdx, greaterThan(0));
-      final mainNoComments = slugFrag
-          .substring(mainIdx)
-          .replaceAll(RegExp(r'//.*'), '');
-      final fwidthIdx = mainNoComments.indexOf('fwidth(v_emCoord)');
-      final firstIfIdx = mainNoComments.indexOf('if (');
-      expect(fwidthIdx, greaterThan(0));
-      expect(fwidthIdx, lessThan(firstIfIdx));
-      expect(RegExp(r'\breturn\b').hasMatch(mainNoComments), isFalse);
-    },
-  );
+    // Hardware Invariant #1: fwidth(v_emCoord) hoisted to top of main(),
+    // zero early returns inside main().
+    final slugFrag = kSlugWebFallbackShaderSources['slug_text.frag']!;
+    final mainIdx = slugFrag.indexOf('void main()');
+    expect(mainIdx, greaterThan(0));
+    final mainNoComments = slugFrag
+        .substring(mainIdx)
+        .replaceAll(RegExp(r'//.*'), '');
+    final fwidthIdx = mainNoComments.indexOf('fwidth(v_emCoord)');
+    final firstIfIdx = mainNoComments.indexOf('if (');
+    expect(fwidthIdx, greaterThan(0));
+    expect(fwidthIdx, lessThan(firstIfIdx));
+    expect(RegExp(r'\breturn\b').hasMatch(mainNoComments), isFalse);
+  });
 
   test(
     'canonical harfbuzz.wasm, test fonts, and verbatim licenses resolve without duplication',
