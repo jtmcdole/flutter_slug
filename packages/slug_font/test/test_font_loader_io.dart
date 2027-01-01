@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:slug_test_fonts/slug_test_fonts.dart';
+
 final Map<String, Uint8List> _cache = {};
 
 Future<Uint8List> loadTestFontBytesImpl(String fileName) async {
@@ -9,17 +11,15 @@ Future<Uint8List> loadTestFontBytesImpl(String fileName) async {
   if (cached != null) {
     return cached;
   }
-  final pkgUri = await Isolate.resolvePackageUri(
-    Uri.parse('package:slug_font/slug_font.dart'),
+  final fontUri = await Isolate.resolvePackageUri(
+    SlugTestFonts.packageUri(fileName),
   );
-  if (pkgUri == null) {
-    throw StateError('Unable to resolve package:slug_font URI.');
+  if (fontUri == null) {
+    throw StateError(
+      'Unable to resolve ${SlugTestFonts.packageUri(fileName)}.',
+    );
   }
-  final packageRoot = File.fromUri(pkgUri).parent.parent;
-  final file = File(
-    '${packageRoot.path}${Platform.pathSeparator}'
-    'test_assets${Platform.pathSeparator}$fileName',
-  );
+  final file = File.fromUri(fontUri);
   if (!file.existsSync()) {
     throw StateError('Missing test font asset: ${file.path}');
   }

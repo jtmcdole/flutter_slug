@@ -3,6 +3,8 @@ description: >-
   Pure Dart OpenType shaping, outline extraction, and Lengyel Slug atlas
   packing backed by HarfBuzz (FFI on IO, Wasm on Web).
 version: 0.1.0
+repository: https://github.com/jtmcdole/flutter_slug
+issue_tracker: https://github.com/jtmcdole/flutter_slug/issues
 publish_to: none
 resolution: workspace
 
@@ -17,5 +19,6 @@ dependencies:
 
 dev_dependencies:
   lints: ^6.0.0
+  slug_test_fonts: ^0.1.0
   stream_channel: ^2.1.4
   test: ^1.25.0

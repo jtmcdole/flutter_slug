@@ -329,6 +329,19 @@ final class StudioDiagnosticDrawer extends StatelessWidget {
                   },
                 ),
               ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const Key('drawer_licenses_btn'),
+                onPressed: () {
+                  showLicensePage(
+                    context: context,
+                    applicationName: 'flutter_slug Gallery & Bench',
+                    applicationVersion: '0.1.0',
+                  );
+                },
+                icon: const Icon(Icons.description_outlined, size: 18),
+                label: const Text('Open-Source & Font Licenses'),
+              ),
             ],
           ),
         ),

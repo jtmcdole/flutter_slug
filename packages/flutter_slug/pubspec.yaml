@@ -3,6 +3,8 @@ description: >-
   Pure-GPU vector typography engine for Flutter using Lengyel's Slug algorithm
   over flutter_gpu (Impeller) and zero-PlatformView WebGL2 OffscreenCanvas.
 version: 0.1.0
+repository: https://github.com/jtmcdole/flutter_slug
+issue_tracker: https://github.com/jtmcdole/flutter_slug/issues
 publish_to: none
 resolution: workspace
 
@@ -28,6 +30,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   path: ^1.9.0
+  slug_test_fonts: ^0.1.0
 
 flutter:
   assets:
@@ -65,6 +68,6 @@ flutter:
     - path: shaders/decor_quad.frag
       platforms:
         - web
-    - path: assets/wasm/harfbuzz.wasm
+    - path: packages/slug_font/src/wasm/harfbuzz.wasm
       platforms:
         - web

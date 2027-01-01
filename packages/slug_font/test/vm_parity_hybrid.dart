@@ -1,8 +1,20 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:slug_font/slug_font.dart';
+import 'package:slug_test_fonts/slug_test_fonts.dart';
 import 'package:stream_channel/stream_channel.dart';
+
+Future<Uint8List> _readCanonicalFont(String fileName) async {
+  final uri = await Isolate.resolvePackageUri(
+    SlugTestFonts.packageUri(fileName),
+  );
+  if (uri == null) {
+    throw StateError('Unable to resolve ${SlugTestFonts.packageUri(fileName)}');
+  }
+  return File.fromUri(uri).readAsBytesSync();
+}
 
 Future<Map<String, Object?>> _captureFontSnapshot(
   String fileName, {
@@ -10,14 +22,7 @@ Future<Map<String, Object?>> _captureFontSnapshot(
   required List<SlugFontVariation> variations,
   required List<String> rasterChars,
 }) async {
-  final pkgUri = await Isolate.resolvePackageUri(
-    Uri.parse('package:slug_font/slug_font.dart'),
-  );
-  final packageRoot = File.fromUri(pkgUri!).parent.parent;
-  final bytes = File(
-    '${packageRoot.path}${Platform.pathSeparator}'
-    'test_assets${Platform.pathSeparator}$fileName',
-  ).readAsBytesSync();
+  final bytes = await _readCanonicalFont(fileName);
 
   final face = await SlugFontFace.loadFromBytes(bytes, variations: variations);
   try {
@@ -84,21 +89,14 @@ Future<Map<String, Object?>> _captureFontSnapshot(
 }
 
 Future<Map<String, Object?>> _captureColorSnapshot() async {
-  final pkgUri = await Isolate.resolvePackageUri(
-    Uri.parse('package:slug_font/slug_font.dart'),
-  );
-  final assetsDir =
-      '${File.fromUri(pkgUri!).parent.parent.path}${Platform.pathSeparator}'
-      'test_assets${Platform.pathSeparator}';
-
   final tw = await SlugFontFace.loadFromBytes(
-    File('${assetsDir}TwemojiMozilla-COLRv0-subset.ttf').readAsBytesSync(),
+    await _readCanonicalFont(SlugTestFonts.twemojiColrV0),
   );
   final v1 = await SlugFontFace.loadFromBytes(
-    File('${assetsDir}NotoColorEmoji-COLRv1-subset.ttf').readAsBytesSync(),
+    await _readCanonicalFont(SlugTestFonts.notoColrV1),
   );
   final cbdt = await SlugFontFace.loadFromBytes(
-    File('${assetsDir}NotoColorEmoji-CBDT-subset.ttf').readAsBytesSync(),
+    await _readCanonicalFont(SlugTestFonts.notoCbdt),
   );
   try {
     final twFire = tw.extractColorGlyph(tw.shape('🔥').first.glyphId)!

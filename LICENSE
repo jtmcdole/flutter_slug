@@ -19,3 +19,31 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+===============================================================================
+Third-Party Notices
+===============================================================================
+
+1. Slug Algorithm & Reference Shaders (Eric Lengyel / Terathon Software LLC)
+   `flutter_slug` and `slug_font` implement Eric Lengyel's Slug GPU quadratic
+   Bezier curve evaluation algorithm. U.S. Patent No. 10,373,352 has been
+   dedicated to the public domain, and the Slug reference shaders
+   (https://github.com/EricLengyel/Slug) are dual-licensed under the MIT
+   License and the Apache License, Version 2.0.
+
+2. HarfBuzz & harfbuzzjs (`packages/slug_font/lib/src/wasm/harfbuzz.wasm`)
+   The bundled WebAssembly shaping runtime `harfbuzz.wasm` (v15.0.0) is built
+   from HarfBuzz (licensed under the HarfBuzz "Old MIT" license;
+   https://github.com/harfbuzz/harfbuzz) and harfbuzzjs (MIT License,
+   Copyright (c) 2019-2026 The harfbuzzjs project authors;
+   https://github.com/harfbuzz/harfbuzzjs). See
+   `packages/slug_font/lib/src/wasm/LICENSE` and
+   `packages/slug_test_fonts/lib/licenses/MIT-HarfBuzz.txt` for full verbatim
+   license texts.
+
+3. Open-Licensed Test & Showcase Fonts (`packages/slug_test_fonts`)
+   Test and gallery showcase TrueType fonts are stored exclusively in the
+   internal `packages/slug_test_fonts` workspace package (not published to
+   pub.dev) alongside their full verbatim licenses (`OFL-1.1.txt`,
+   `Apache-2.0.txt`, `CC-BY-4.0.txt`, and `MIT-HarfBuzz.txt`) in
+   `packages/slug_test_fonts/lib/licenses/`.

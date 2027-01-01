@@ -1,0 +1,6 @@
+/test/
+/test_assets/
+/coverage/
+/doc/api/
+/*.lcov
+_tmp_*

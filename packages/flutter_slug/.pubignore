@@ -1,0 +1,7 @@
+/test/
+/test_support/
+/build/
+/coverage/
+/doc/api/
+/*.lcov
+_tmp_*

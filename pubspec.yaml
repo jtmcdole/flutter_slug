@@ -6,6 +6,7 @@ environment:
   sdk: ^3.11.0
 
 workspace:
+  - packages/slug_test_fonts
   - packages/slug_font
   - packages/flutter_slug
   - apps/gallery_bench

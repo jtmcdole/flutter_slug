@@ -1,0 +1,11 @@
+name: slug_test_fonts
+description: >-
+  Internal workspace package providing the single canonical copy of
+  open-licensed TrueType fonts and verbatim license texts shared across
+  slug_font tests, flutter_slug tests, and apps/gallery_bench.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.11.0

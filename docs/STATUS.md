@@ -12,6 +12,7 @@ Last updated: 2026-12-31
 | Step 3 | Geometric deformers (`cylinderFold`, `curvedPanel`, `wave`), `LOD1` subdivided glyph meshes (`4x1` / `4x2`), and front-to-back stencil passes | Complete |
 | Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Complete |
 | Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, `dart doc` validation, READMEs, release hardening | Complete |
+| Publish-Prep Step 1 | Deduplicate `.ttf` fonts into `packages/slug_test_fonts` and `harfbuzz.wasm` into `packages/slug_font`, verbatim license compliance + `LicenseRegistry`, `pub.dev` metadata / `CHANGELOG.md` / `.pubignore` | Complete |
 
 ## Step 1 Deliverables Checklist
 
@@ -107,6 +108,20 @@ Last updated: 2026-12-31
 | `dart doc` & Static Analysis | `dart analyze` (`comment_references: true`): `0` issues; `slug_font` `dart doc`: `0` warnings / `0` errors; `flutter_slug` `dart doc`: `0` warnings / `0` errors | Zero warnings, zero errors |
 | Full Verification Matrix | `slug_font`: `45/45` VM + `43/43` Chrome Wasm; `flutter_slug`: `48/48` Impeller `--enable-flutter-gpu`; `gallery_bench`: `2/2` CPU + `2/2` Impeller GPU + `flutter build web --wasm` (`31.9s`); `0` CRLF files; `0` forbidden text-engine calls; `0` `_tmp_*` files | All 5 bundled fonts + `harfbuzz.wasm` + all 9 raw GLSL shaders on Web (zero `.shaderbundle` on Web) |
 
-## Check-In #5 Status
+## Publish-Prep Step 1 Deliverables Checklist
 
-All six milestones (Steps 0 through 5) are complete and verified. Ready for final **Check-In #5** review.
+- [x] **Single canonical `.ttf` & `.wasm` sources across the workspace:**
+  - Created internal pure-Dart workspace package `packages/slug_test_fonts` (`publish_to: none`, `resolution: workspace`, zero Flutter/UI dependencies) holding the sole canonical 5 `.ttf` fonts under `lib/fonts/` and 4 full verbatim license texts under `lib/licenses/` (`OFL-1.1.txt`, `Apache-2.0.txt`, `CC-BY-4.0.txt`, `MIT-HarfBuzz.txt`)
+  - Deleted all duplicate `.ttf` folders (`packages/slug_font/test_assets/`, `packages/flutter_slug/test/test_fonts/`, `apps/gallery_bench/assets/fonts/`); `git ls-files '*.ttf'` outputs exactly 5 files
+  - Deduplicated `harfbuzz.wasm` by referencing `packages/slug_font/src/wasm/harfbuzz.wasm` (`platforms: [web]`) directly in `packages/flutter_slug/pubspec.yaml` and deleting `packages/flutter_slug/assets/wasm/harfbuzz.wasm`; `git ls-files '*.wasm'` outputs exactly 1 file and `flutter build web --wasm` bundles `build/web/assets/packages/slug_font/src/wasm/harfbuzz.wasm` cleanly
+  - Wired `packages/slug_font` (VM `Isolate.resolvePackageUri` + Chrome Wasm `spawnHybridUri`), `packages/flutter_slug` (`flutter_tester` `.dart_tool/package_config.json` + Web `/packages/slug_test_fonts/fonts/`), and `apps/gallery_bench` (`rootBundle.load('packages/slug_test_fonts/fonts/...')`) to `slug_test_fonts`
+- [x] **Full open-source & font license compliance:**
+  - Added MIT `LICENSE` (matching `../gpu_text/LICENSE`) with third-party notices for HarfBuzz (`harfbuzz.wasm`, MIT / Old MIT) and Eric Lengyel's Slug algorithm (U.S. Patent No. 10,373,352 public domain / MIT-Apache-2.0 reference shaders) at workspace root, `packages/slug_font/LICENSE`, and `packages/flutter_slug/LICENSE`
+  - Added `apps/gallery_bench/lib/src/studio_licenses.dart` (`registerStudioLicenses()`) wired into `main()`, `GalleryStudioScreen.initState()`, and `StudioDiagnosticDrawer` (`showLicensePage`), verified by widget test asserting full verbatim license text in `LicenseRegistry.licenses`
+- [x] **`pub.dev` readiness & verification:**
+  - Added `CHANGELOG.md` (`0.1.0`), `repository` / `issue_tracker` metadata, `.pubignore` (excluding `test/`, `test_support/`, goldens, coverage, build artifacts), and self-contained `packages/slug_font/analysis_options.yaml`
+  - Verified `dart analyze` (`0` issues), `slug_font` non-dev deps (zero Flutter/`dart:ui`), `dart doc --validate-links` (`0` warnings / `0` errors on both `slug_font` and `flutter_slug`), `slug_font` (`45/45` VM + `43/43` Chrome `dart2wasm`), `flutter_slug` (`48/48` Impeller `--enable-flutter-gpu`), `gallery_bench` (`3/3` CPU + `3/3` Impeller GPU + `flutter build web --wasm` with all 5 fonts, 4 licenses, `harfbuzz.wasm`, and 9 raw GLSL shaders in `build/web/assets/`), and `0` CRLF files
+
+## Review Gate
+
+Publish-Prep Step 1 is complete and verified. Paused for review before porting `../gpu_text` in Publish-Prep Step 2.

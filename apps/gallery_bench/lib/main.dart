@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'src/benchmark_runner.dart';
 import 'src/diagnostic_drawer.dart';
 import 'src/studio_assets.dart';
+import 'src/studio_licenses.dart';
 import 'src/studio_widgets.dart';
 import 'src/tabs/book_curl_tab.dart';
 import 'src/tabs/card_tabletop_tab.dart';
@@ -15,6 +16,7 @@ import 'src/tabs/kinetic_hud_tab.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  registerStudioLicenses();
   runApp(const GalleryBenchApp());
 }
 
@@ -121,6 +123,7 @@ final class _GalleryStudioScreenState extends State<GalleryStudioScreen>
   @override
   void initState() {
     super.initState();
+    registerStudioLicenses();
     _telemetry
       ..startCapture()
       ..addListener(_onTelemetryUpdated);

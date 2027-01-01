@@ -1,37 +1,52 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_slug/src/slug_web_shader_fallback.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:slug_test_fonts/slug_test_fonts.dart';
 
-({Directory flutterSlugRoot, Directory slugFontRoot}) _locatePackageRoots() {
+Directory _resolvePackageRoot(String packageName) {
   var dir = Directory.current.absolute;
-  for (var i = 0; i < 6; i++) {
-    final flutterSlug = Directory(
-      '${dir.path}${Platform.pathSeparator}shaders',
+  for (var i = 0; i < 8; i++) {
+    final configFile = File(
+      '${dir.path}${Platform.pathSeparator}.dart_tool'
+      '${Platform.pathSeparator}package_config.json',
     );
-    final siblingSlugFont = Directory(
-      '${dir.parent.path}${Platform.pathSeparator}slug_font',
-    );
-    if (flutterSlug.existsSync() && siblingSlugFont.existsSync()) {
-      return (flutterSlugRoot: dir, slugFontRoot: siblingSlugFont);
+    if (configFile.existsSync()) {
+      final decoded = jsonDecode(configFile.readAsStringSync());
+      if (decoded is Map<String, Object?>) {
+        final packages = decoded['packages'];
+        if (packages is List<Object?>) {
+          for (final item in packages) {
+            if (item is Map<String, Object?> && item['name'] == packageName) {
+              final rootUri = item['rootUri'] as String?;
+              if (rootUri != null) {
+                final rootDir = Directory.fromUri(
+                  configFile.uri.resolve(rootUri),
+                );
+                if (rootDir.existsSync()) {
+                  return rootDir;
+                }
+              }
+            }
+          }
+        }
+      }
     }
-    final nestedFlutterSlug = Directory(
-      '${dir.path}${Platform.pathSeparator}packages${Platform.pathSeparator}flutter_slug',
+    final sibling = Directory(
+      '${dir.path}${Platform.pathSeparator}packages'
+      '${Platform.pathSeparator}$packageName',
     );
-    final nestedSlugFont = Directory(
-      '${dir.path}${Platform.pathSeparator}packages${Platform.pathSeparator}slug_font',
-    );
-    if (nestedFlutterSlug.existsSync() && nestedSlugFont.existsSync()) {
-      return (
-        flutterSlugRoot: nestedFlutterSlug,
-        slugFontRoot: nestedSlugFont,
-      );
+    if (sibling.existsSync()) {
+      return sibling;
     }
-    if (dir.parent.path == dir.path) break;
+    if (dir.parent.path == dir.path) {
+      break;
+    }
     dir = dir.parent;
   }
   throw StateError(
-    'Unable to locate flutter_slug and slug_font package roots from '
+    'Unable to locate package:$packageName root from '
     '${Directory.current.path}.',
   );
 }
@@ -41,11 +56,11 @@ void runShaderAndAssetParityTests() {
     'web fallback GLSL sources match packages/flutter_slug/shaders/*.glsl '
     'byte-for-byte and obey all hardware shader invariants',
     () {
-      final roots = _locatePackageRoots();
+      final flutterSlugRoot = _resolvePackageRoot('flutter_slug');
 
       for (final entry in kSlugWebFallbackShaderSources.entries) {
         final diskFile = File(
-          '${roots.flutterSlugRoot.path}${Platform.pathSeparator}'
+          '${flutterSlugRoot.path}${Platform.pathSeparator}'
           'shaders${Platform.pathSeparator}${entry.key}',
         );
         expect(
@@ -85,37 +100,74 @@ void runShaderAndAssetParityTests() {
   );
 
   test(
-    'bundled harfbuzz.wasm and web test fonts stay byte-identical to slug_font',
+    'canonical harfbuzz.wasm, test fonts, and verbatim licenses resolve without duplication',
     () {
-      final roots = _locatePackageRoots();
+      final flutterSlugRoot = _resolvePackageRoot('flutter_slug');
+      final slugFontRoot = _resolvePackageRoot('slug_font');
+      final testFontsRoot = _resolvePackageRoot('slug_test_fonts');
 
-      final wasmSrc = File(
-        '${roots.slugFontRoot.path}${Platform.pathSeparator}lib'
+      // Single canonical harfbuzz.wasm lives in slug_font and is referenced
+      // directly via Flutter's package asset path from flutter_slug/pubspec.yaml.
+      final wasmFile = File(
+        '${slugFontRoot.path}${Platform.pathSeparator}lib'
         '${Platform.pathSeparator}src${Platform.pathSeparator}wasm'
         '${Platform.pathSeparator}harfbuzz.wasm',
-      ).readAsBytesSync();
-      final wasmDst = File(
-        '${roots.flutterSlugRoot.path}${Platform.pathSeparator}assets'
-        '${Platform.pathSeparator}wasm${Platform.pathSeparator}harfbuzz.wasm',
-      ).readAsBytesSync();
-      expect(wasmDst, equals(wasmSrc));
+      );
+      expect(wasmFile.existsSync(), isTrue);
+      final wasmBytes = wasmFile.readAsBytesSync();
+      expect(wasmBytes.length, greaterThan(100_000));
+      expect(wasmBytes.sublist(0, 4), equals([0x00, 0x61, 0x73, 0x6D]));
 
-      for (final fontName in const [
-        'EBGaramond.ttf',
-        'FiraCode-VariableFont_wght.ttf',
-        'TwemojiMozilla-COLRv0-subset.ttf',
-        'NotoColorEmoji-COLRv1-subset.ttf',
-        'NotoColorEmoji-CBDT-subset.ttf',
-      ]) {
-        final src = File(
-          '${roots.slugFontRoot.path}${Platform.pathSeparator}test_assets'
-          '${Platform.pathSeparator}$fontName',
-        ).readAsBytesSync();
-        final dst = File(
-          '${roots.flutterSlugRoot.path}${Platform.pathSeparator}test'
-          '${Platform.pathSeparator}test_fonts${Platform.pathSeparator}$fontName',
-        ).readAsBytesSync();
-        expect(dst, equals(src), reason: 'Font fixture $fontName drifted');
+      final duplicateWasm = File(
+        '${flutterSlugRoot.path}${Platform.pathSeparator}assets'
+        '${Platform.pathSeparator}wasm${Platform.pathSeparator}harfbuzz.wasm',
+      );
+      expect(
+        duplicateWasm.existsSync(),
+        isFalse,
+        reason:
+            'harfbuzz.wasm must not be duplicated inside flutter_slug/assets',
+      );
+
+      final pubspecText = File(
+        '${flutterSlugRoot.path}${Platform.pathSeparator}pubspec.yaml',
+      ).readAsStringSync();
+      expect(
+        pubspecText,
+        contains('packages/slug_font/src/wasm/harfbuzz.wasm'),
+      );
+
+      // All 5 canonical TrueType fonts resolve from packages/slug_test_fonts/lib/fonts/.
+      for (final fontName in SlugTestFonts.allFileNames) {
+        final fontFile = File(
+          '${testFontsRoot.path}${Platform.pathSeparator}lib'
+          '${Platform.pathSeparator}fonts${Platform.pathSeparator}$fontName',
+        );
+        expect(
+          fontFile.existsSync(),
+          isTrue,
+          reason: 'Missing canonical font fixture ${fontFile.path}',
+        );
+        final bytes = fontFile.readAsBytesSync();
+        expect(bytes.length, greaterThan(1_000));
+        expect(bytes.sublist(0, 4), equals([0x00, 0x01, 0x00, 0x00]));
+      }
+
+      // All 4 verbatim license files resolve from packages/slug_test_fonts/lib/licenses/.
+      for (final licenseName in SlugTestLicenses.allFileNames) {
+        final licenseFile = File(
+          '${testFontsRoot.path}${Platform.pathSeparator}lib'
+          '${Platform.pathSeparator}licenses'
+          '${Platform.pathSeparator}$licenseName',
+        );
+        expect(
+          licenseFile.existsSync(),
+          isTrue,
+          reason: 'Missing verbatim license file ${licenseFile.path}',
+        );
+        final text = licenseFile.readAsStringSync();
+        expect(text.trim(), isNotEmpty);
+        expect(text.contains('\r'), isFalse);
       }
     },
   );

@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter_slug/flutter_slug.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gallery_bench/main.dart';
 import 'package:gallery_bench/src/studio_assets.dart';
+import 'package:gallery_bench/src/studio_licenses.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
 
@@ -155,6 +157,56 @@ void main() {
         layout.glyphs.any((g) => g.face.faceId == bundle.notoColrV1.faceId),
         isTrue,
         reason: 'Expected inline COLRv1 emoji fallback glyphs in book excerpt',
+      );
+    },
+  );
+
+  testWidgets(
+    'registerStudioLicenses registers full verbatim font and HarfBuzz licenses',
+    (tester) async {
+      registerStudioLicenses();
+      final entries = await tester.runAsync(
+        () => LicenseRegistry.licenses.toList(),
+      );
+      expect(entries, isNotNull);
+
+      final textByPackage = <String, StringBuffer>{};
+      for (final entry in entries!) {
+        final joined = [for (final p in entry.paragraphs) p.text].join('\n');
+        for (final pkg in entry.packages) {
+          (textByPackage[pkg] ??= StringBuffer())
+            ..writeln(joined)
+            ..writeln();
+        }
+      }
+
+      for (final oflPkg in const [
+        'EB Garamond',
+        'Fira Code',
+        'Noto Color Emoji',
+      ]) {
+        final text = textByPackage[oflPkg]?.toString() ?? '';
+        expect(
+          text,
+          contains('SIL OPEN FONT LICENSE Version 1.1'),
+          reason: 'Missing verbatim OFL 1.1 license for $oflPkg',
+        );
+      }
+
+      final twemojiText = textByPackage['Twemoji Mozilla']?.toString() ?? '';
+      expect(twemojiText, contains('Apache License'));
+      expect(twemojiText, contains('Version 2.0, January 2004'));
+      expect(
+        twemojiText,
+        contains('Creative Commons Attribution 4.0 International Public License'),
+      );
+
+      final harfbuzzText =
+          textByPackage['HarfBuzz (harfbuzz.wasm)']?.toString() ?? '';
+      expect(harfbuzzText, contains('The harfbuzzjs project authors'));
+      expect(
+        harfbuzzText,
+        contains('HarfBuzz is licensed under the so-called "Old MIT" license'),
       );
     },
   );

@@ -8,6 +8,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:harfbuzz_ffi/harfbuzz_ffi_bindings.dart';
 import 'package:slug_font/slug_font.dart';
+import 'package:slug_test_fonts/slug_test_fonts.dart';
 import 'package:test/test.dart';
 
 int _hbTagFromString(String ascii) {
@@ -98,19 +99,19 @@ void main() {
   );
 
   test(
-    'vendored test fonts exist and contain valid TrueType sfnt headers',
+    'canonical test fonts exist and contain valid TrueType sfnt headers',
     () async {
-      final pkgUri = await Isolate.resolvePackageUri(
-        Uri.parse('package:slug_font/slug_font.dart'),
-      );
-      expect(pkgUri, isNotNull);
-      final packageRoot = File.fromUri(pkgUri!).parent.parent;
-
-      const fonts = ['EBGaramond.ttf', 'FiraCode-VariableFont_wght.ttf'];
+      const fonts = [SlugTestFonts.ebGaramond, SlugTestFonts.firaCode];
       for (final fileName in fonts) {
-        final file = File(
-          '${packageRoot.path}${Platform.pathSeparator}test_assets${Platform.pathSeparator}$fileName',
+        final fontUri = await Isolate.resolvePackageUri(
+          SlugTestFonts.packageUri(fileName),
         );
+        expect(
+          fontUri,
+          isNotNull,
+          reason: 'Unable to resolve ${SlugTestFonts.packageUri(fileName)}',
+        );
+        final file = File.fromUri(fontUri!);
         expect(file.existsSync(), isTrue, reason: 'Missing ${file.path}');
         final bytes = file.readAsBytesSync();
         expect(bytes.length, greaterThan(100_000));

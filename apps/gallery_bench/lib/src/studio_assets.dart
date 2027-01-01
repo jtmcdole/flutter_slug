@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show Uint8List, rootBundle;
 import 'package:slug_font/slug_font.dart';
+import 'package:slug_test_fonts/slug_test_fonts.dart';
 
 /// Metadata describing one bundled showcase font asset.
 final class BundledFontPreset {
@@ -17,7 +18,7 @@ final class BundledFontPreset {
   /// Human-readable font label.
   final String label;
 
-  /// Asset bundle path under `assets/fonts/`.
+  /// Asset bundle path under `packages/slug_test_fonts/fonts/`.
   final String assetPath;
 
   /// Whether this font ships an OpenType `wght` variable axis.
@@ -65,31 +66,31 @@ final class StudioFontBundle {
     BundledFontPreset(
       id: 'eb_garamond',
       label: 'EB Garamond (Variable Serif)',
-      assetPath: 'assets/fonts/EBGaramond.ttf',
+      assetPath: '${SlugTestFonts.assetPrefix}${SlugTestFonts.ebGaramond}',
       supportsWeightAxis: true,
     ),
     BundledFontPreset(
       id: 'fira_code',
       label: 'Fira Code (Variable Ligature Mono)',
-      assetPath: 'assets/fonts/FiraCode-VariableFont_wght.ttf',
+      assetPath: '${SlugTestFonts.assetPrefix}${SlugTestFonts.firaCode}',
       supportsWeightAxis: true,
     ),
     BundledFontPreset(
       id: 'noto_colr_v1',
       label: 'Noto Color Emoji (COLRv1)',
-      assetPath: 'assets/fonts/NotoColorEmoji-COLRv1-subset.ttf',
+      assetPath: '${SlugTestFonts.assetPrefix}${SlugTestFonts.notoColrV1}',
       supportsWeightAxis: false,
     ),
     BundledFontPreset(
       id: 'twemoji_colr_v0',
       label: 'Twemoji Mozilla (COLRv0)',
-      assetPath: 'assets/fonts/TwemojiMozilla-COLRv0-subset.ttf',
+      assetPath: '${SlugTestFonts.assetPrefix}${SlugTestFonts.twemojiColrV0}',
       supportsWeightAxis: false,
     ),
     BundledFontPreset(
       id: 'noto_cbdt',
       label: 'Noto Color Emoji (CBDT PNG)',
-      assetPath: 'assets/fonts/NotoColorEmoji-CBDT-subset.ttf',
+      assetPath: '${SlugTestFonts.assetPrefix}${SlugTestFonts.notoCbdt}',
       supportsWeightAxis: false,
     ),
   ];
@@ -97,11 +98,11 @@ final class StudioFontBundle {
   /// Loads all five bundled fonts through HarfBuzz (FFI on IO, Wasm on Web).
   static Future<StudioFontBundle> load() async {
     final results = await Future.wait<Uint8List>([
-      _loadAssetBytes('assets/fonts/EBGaramond.ttf'),
-      _loadAssetBytes('assets/fonts/FiraCode-VariableFont_wght.ttf'),
-      _loadAssetBytes('assets/fonts/TwemojiMozilla-COLRv0-subset.ttf'),
-      _loadAssetBytes('assets/fonts/NotoColorEmoji-COLRv1-subset.ttf'),
-      _loadAssetBytes('assets/fonts/NotoColorEmoji-CBDT-subset.ttf'),
+      _loadAssetBytes(SlugTestFonts.assetPath(SlugTestFonts.ebGaramond)),
+      _loadAssetBytes(SlugTestFonts.assetPath(SlugTestFonts.firaCode)),
+      _loadAssetBytes(SlugTestFonts.assetPath(SlugTestFonts.twemojiColrV0)),
+      _loadAssetBytes(SlugTestFonts.assetPath(SlugTestFonts.notoColrV1)),
+      _loadAssetBytes(SlugTestFonts.assetPath(SlugTestFonts.notoCbdt)),
     ]);
 
     final ebBytes = results[0];

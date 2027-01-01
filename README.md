@@ -25,7 +25,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | [packages/slug_font](packages/slug_font/README.md) | Pure-Dart HarfBuzz shaping, outline extraction, color emoji decoding, ligature hit-testing, and incremental Slug atlas packing | `harfbuzz_ffi`, `ffi`, `web`, `meta` (zero Flutter SDK) |
 | [packages/flutter_slug](packages/flutter_slug/README.md) | GPU renderers, single-source GLSL shaders, 5 geometric deformers, per-cluster motion, `SlugText` / `SlugScene` widgets, and telemetry | `slug_font`, `flutter`, `flutter_gpu`, `flutter_gpu_shaders`, `vector_math`, `web` |
-| `apps/gallery_bench` | Four-tab interactive showcase studio and 600-frame Perfetto benchmark runner | `flutter`, `slug_font`, `flutter_slug`, `material_ui` |
+| [packages/slug_test_fonts](packages/slug_test_fonts/README.md) | Internal workspace-only pure-Dart package holding the single canonical copy of all 5 test/showcase `.ttf` fonts and verbatim license texts (`publish_to: none`) | None (zero Flutter SDK) |
+| `apps/gallery_bench` | Four-tab interactive showcase studio and 600-frame Perfetto benchmark runner | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
 
 ## Quickstart
 
