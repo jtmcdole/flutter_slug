@@ -144,7 +144,7 @@ Four hardware invariants keep rendering consistent across Vulkan, Metal, ANGLE/D
 
 ## Running the Sample Applications
 
-Native desktop targets require Impeller and `flutter_gpu`. Web targets compile to WebAssembly with zero `PlatformView` elements and load `harfbuzz.wasm` plus raw GLSL shaders automatically.
+Native desktop runners (`windows`, `macos`, and `linux`) enable Impeller and `flutter_gpu` directly in the embedder configuration, so both `flutter run` and standalone builds launch with GPU vector text rendering enabled out of the box. Web targets compile to WebAssembly with zero `PlatformView` elements and load `harfbuzz.wasm` plus raw GLSL shaders automatically.
 
 ### 253-Page Book Reader (`apps/maltese_reader`)
 
@@ -152,7 +152,9 @@ Paginates and renders Dashiell Hammett's full *The Maltese Falcon* (1930, US pub
 
 ```bash
 cd apps/maltese_reader
-flutter run --enable-impeller --enable-flutter-gpu
+flutter run -d windows --enable-impeller --enable-flutter-gpu
+flutter run -d macos --enable-impeller --enable-flutter-gpu
+flutter run -d linux --enable-impeller --enable-flutter-gpu
 flutter run -d chrome --wasm
 ```
 
@@ -160,7 +162,9 @@ flutter run -d chrome --wasm
 
 ```bash
 cd apps/gallery_bench
-flutter run --enable-impeller --enable-flutter-gpu
+flutter run -d windows --enable-impeller --enable-flutter-gpu
+flutter run -d macos --enable-impeller --enable-flutter-gpu
+flutter run -d linux --enable-impeller --enable-flutter-gpu
 flutter run -d chrome --wasm
 ```
 

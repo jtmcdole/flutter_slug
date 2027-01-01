@@ -9,6 +9,9 @@ analyzer:
     - build/**
     - .dart_tool/**
     - web/**
+    - windows/**
+    - macos/**
+    - linux/**
 
 linter:
   rules:
