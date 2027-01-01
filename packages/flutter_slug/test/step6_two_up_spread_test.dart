@@ -72,8 +72,8 @@ void main() {
       }
     });
 
-    test('SlugRenderPlan routes 4-bit front-to-back stencils and cross-spine '
-        'flap drop shadow onto opposite spread page', () {
+    test('SlugRenderPlan routes monotonic front-to-back stencils and '
+        'cross-spine flap drop shadow onto opposite spread page', () {
       const size = ui.Size(1280, 720);
       const leftRect = ui.Rect.fromLTWH(100, 20, 540, 680);
       const rightRect = ui.Rect.fromLTWH(640, 20, 540, 680);
@@ -120,32 +120,33 @@ void main() {
       expect(plan.usesStencil, isTrue);
       expect(plan.subPasses, hasLength(4));
 
-      // 0: Layer 3 flap (bit 0x01)
+      // 0: Layer 3 flap (topmost ID 255)
       expect(plan.subPasses[0].layerMode, equals(2.0));
-      expect(plan.subPasses[0].sheetStencil.reference, equals(0x01));
+      expect(plan.subPasses[0].sheetStencil.reference, equals(255));
+      expect(plan.subPasses[0].sheetStencil.readMask, equals(0xFF));
       expect(plan.subPasses[0].spineX, equals(rightRect.left));
       expect(plan.subPasses[0].gutterShadowStrength, equals(1.0));
       expect(plan.subPasses[0].paperGrainIntensity, equals(0.85));
 
-      // 1: Layer 2 curling front (bit 0x02)
+      // 1: Layer 2 curling front (ID 254)
       expect(plan.subPasses[1].layerMode, equals(1.0));
-      expect(plan.subPasses[1].sheetStencil.reference, equals(0x02));
-      expect(plan.subPasses[1].sheetStencil.readMask, equals(0x01));
+      expect(plan.subPasses[1].sheetStencil.reference, equals(254));
+      expect(plan.subPasses[1].sheetStencil.readMask, equals(0xFF));
 
-      // 2: Layer 1 revealed right background (bit 0x04, under-cylinder shadow layerMode 0.0)
+      // 2: Layer 1 revealed right background (ID 253, under-cylinder shadow layerMode 0.0)
       expect(plan.subPasses[2].layerMode, equals(0.0));
       expect(plan.subPasses[2].curlActive, equals(0.0));
       expect(plan.subPasses[2].curlShadow, isNotNull);
-      expect(plan.subPasses[2].sheetStencil.reference, equals(0x04));
-      expect(plan.subPasses[2].sheetStencil.readMask, equals(0x03));
+      expect(plan.subPasses[2].sheetStencil.reference, equals(253));
+      expect(plan.subPasses[2].sheetStencil.readMask, equals(0xFF));
 
-      // 3: Layer 0 static left page (bit 0x08, cross-spine flap shadow layerMode 1.0)
+      // 3: Layer 0 static left page (ID 252, cross-spine flap shadow layerMode 1.0)
       expect(plan.subPasses[3].layerMode, equals(1.0));
       expect(plan.subPasses[3].curlActive, equals(0.0));
       expect(plan.subPasses[3].curlShadow, isNotNull);
       expect(plan.subPasses[3].spineX, equals(leftRect.right));
-      expect(plan.subPasses[3].sheetStencil.reference, equals(0x08));
-      expect(plan.subPasses[3].sheetStencil.readMask, equals(0x07));
+      expect(plan.subPasses[3].sheetStencil.reference, equals(252));
+      expect(plan.subPasses[3].sheetStencil.readMask, equals(0xFF));
     });
 
     test(

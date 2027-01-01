@@ -130,8 +130,9 @@ SheetFragUniformOffsets _reflectSheetFragOffsets(gpu.UniformSlot slot) {
 /// - Bounded `tuning.colorRingSlots` (`StorageMode.devicePrivate`) color ring
 ///   (never `GpuImageSurface`) paired with a single transient depth-stencil
 ///   attachment tracking framebuffer resizes without leaking textures.
-/// - Front-to-back disjoint-bit hardware stencil culling for opaque sheets so
-///   occluded background pixels never run `slug_text.frag`'s 16-band loops.
+/// - Front-to-back monotonic 8-bit hardware stencil culling (`255 -> 1`) for
+///   opaque sheets so occluded background pixels never run `slug_text.frag`'s
+///   16-band loops (up to 255 mutually occluding opaque layers).
 /// - 4096-wide `RGBA32F` curve and `RGBA8` band atlases with incremental
 ///   `copyBufferToTexture` row-range sub-uploads.
 /// - Premultiplied source-over blending (`src = One`, `dst = OneMinusSrcAlpha`).
@@ -1209,8 +1210,14 @@ final class SlugEngineBackend {
     return SlugTimelineSpans.traceSync(SlugTimelineSpans.renderFrame, () {
       final encodeSw = Stopwatch()..start();
 
-      final physW = math.max(1, (logicalSize.width * devicePixelRatio).ceil());
-      final physH = math.max(1, (logicalSize.height * devicePixelRatio).ceil());
+      final physW = math.max(
+        1,
+        (logicalSize.width * devicePixelRatio - 1e-6).ceil(),
+      );
+      final physH = math.max(
+        1,
+        (logicalSize.height * devicePixelRatio - 1e-6).ceil(),
+      );
 
       final plan = SlugRenderPlan.build(
         layers: layers,
@@ -1742,15 +1749,13 @@ final class SlugEngineBackend {
         pass.setStencilReference(st.reference);
         pass.setStencilConfig(
           gpu.StencilConfig(
-            compareFunction: st.readMask == 0
-                ? gpu.CompareFunction.always
-                : gpu.CompareFunction.equal,
+            compareFunction: gpu.CompareFunction.greater,
             readMask: st.readMask,
             writeMask: st.writeMask,
             depthStencilPassOperation: gpu.StencilOperation.setToReferenceValue,
           ),
         );
-      case .matchSheetBit:
+      case .matchSheetId:
         pass.setStencilReference(st.reference);
         pass.setStencilConfig(
           gpu.StencilConfig(
@@ -1761,10 +1766,10 @@ final class SlugEngineBackend {
           ),
         );
       case .rejectHigherOpaque:
-        pass.setStencilReference(0);
+        pass.setStencilReference(st.reference);
         pass.setStencilConfig(
           gpu.StencilConfig(
-            compareFunction: gpu.CompareFunction.equal,
+            compareFunction: gpu.CompareFunction.greaterEqual,
             readMask: st.readMask,
             writeMask: 0x00,
             depthStencilPassOperation: gpu.StencilOperation.keep,
