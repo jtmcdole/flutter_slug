@@ -9,8 +9,11 @@ import 'package:slug_font/slug_font.dart';
 import 'deformer.dart';
 import 'glyph_motion.dart';
 import 'slug_cache_overlay.dart';
+import 'slug_camera.dart';
 import 'slug_engine.dart';
+import 'slug_layer.dart';
 import 'slug_surface_hit.dart';
+import 'slug_surface_target.dart';
 import 'slug_text_style.dart';
 import 'telemetry.dart';
 import 'timeline_spans.dart';
@@ -145,6 +148,8 @@ final class _SlugTextRenderSignature {
     required this.caretWidth,
     required this.size,
     required this.devicePixelRatio,
+    required this.targetPhysicalWidth,
+    required this.targetPhysicalHeight,
     required this.scaleKeyX,
     required this.scaleKeyY,
     required this.atlasEpoch,
@@ -166,6 +171,8 @@ final class _SlugTextRenderSignature {
   final double caretWidth;
   final Size size;
   final double devicePixelRatio;
+  final int targetPhysicalWidth;
+  final int targetPhysicalHeight;
   final int scaleKeyX;
   final int scaleKeyY;
   final int atlasEpoch;
@@ -190,6 +197,8 @@ final class _SlugTextRenderSignature {
             other.caretWidth == caretWidth &&
             other.size == size &&
             other.devicePixelRatio == devicePixelRatio &&
+            other.targetPhysicalWidth == targetPhysicalWidth &&
+            other.targetPhysicalHeight == targetPhysicalHeight &&
             other.scaleKeyX == scaleKeyX &&
             other.scaleKeyY == scaleKeyY &&
             other.atlasEpoch == atlasEpoch);
@@ -213,6 +222,7 @@ final class _SlugTextRenderSignature {
     caretWidth,
     size,
     devicePixelRatio,
+    Object.hash(targetPhysicalWidth, targetPhysicalHeight),
     scaleKeyX,
     scaleKeyY,
     atlasEpoch,
@@ -523,8 +533,8 @@ final class _SlugTextSurfaceState extends State<_SlugTextSurface> {
           height: height,
           child: engine == null || engine.isDisposed
               ? const SizedBox.shrink()
-              : CustomPaint(
-                  painter: _SlugTextPainter(
+              : SlugSurfacePaintBox(
+                  delegate: _SlugTextPainter(
                     engine: engine,
                     layout: layout,
                     layoutRevision: _layoutRevision,
@@ -580,7 +590,7 @@ final class _SlugTextSurfaceState extends State<_SlugTextSurface> {
   }
 }
 
-final class _SlugTextPainter extends CustomPainter {
+final class _SlugTextPainter extends SlugSurfacePaintDelegate {
   const _SlugTextPainter({
     required this.engine,
     required this.layout,
@@ -629,16 +639,17 @@ final class _SlugTextPainter extends CustomPainter {
   };
 
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size size, Matrix4 logicalToRoot) {
     if (size.width <= 0.0 || size.height <= 0.0 || engine.isDisposed) {
       return;
     }
 
-    final m = canvas.getTransform();
-    final scaleX = math.sqrt(m[0] * m[0] + m[1] * m[1]);
-    final scaleY = math.sqrt(m[4] * m[4] + m[5] * m[5]);
-    final scaleKeyX = (scaleX * 1000.0).round();
-    final scaleKeyY = (scaleY * 1000.0).round();
+    final metrics = SlugSurfaceMetrics.resolve(
+      logicalSize: size,
+      devicePixelRatio: devicePixelRatio,
+      logicalToRoot: logicalToRoot,
+    );
+    final blitPaint = Paint()..filterQuality = metrics.filterQuality;
 
     final signature = _SlugTextRenderSignature(
       engine: engine,
@@ -657,8 +668,10 @@ final class _SlugTextPainter extends CustomPainter {
       caretWidth: caretWidth,
       size: size,
       devicePixelRatio: devicePixelRatio,
-      scaleKeyX: scaleKeyX,
-      scaleKeyY: scaleKeyY,
+      targetPhysicalWidth: metrics.targetPhysicalWidth,
+      targetPhysicalHeight: metrics.targetPhysicalHeight,
+      scaleKeyX: metrics.scaleKeyX,
+      scaleKeyY: metrics.scaleKeyY,
       atlasEpoch: engine.atlasEpoch,
     );
 
@@ -678,8 +691,8 @@ final class _SlugTextPainter extends CustomPainter {
         canvas.drawImageRect(
           cachedImage,
           src,
-          Offset.zero & size,
-          Paint()..filterQuality = FilterQuality.none,
+          metrics.destinationRect,
+          blitPaint,
         );
       });
       if (tuning.debugOverlay == .cacheStatus) {
@@ -706,28 +719,57 @@ final class _SlugTextPainter extends CustomPainter {
         ? tuning.copyWith(debugOverlay: .none)
         : tuning;
 
-    final image = engine.renderFrame(
-      logicalSize: size,
-      devicePixelRatio: devicePixelRatio,
-      deformer: deformer,
-      layout: layout,
-      inkColor: inkColor,
-      colorPaletteIndex: colorPaletteIndex,
-      contentOffset: contentOffset,
-      motion: motion,
-      selection: selection,
-      selectionColor: selectionColor,
-      caretOffset: caretOffset,
-      caretAffinity: caretAffinity,
-      caretColor: caretColor,
-      caretWidth: caretWidth,
-      isolateOutput: canRetain,
-      tuning: renderTuning,
-      telemetry: telemetry,
-    );
-    if (image == null) {
+    final ui.Image? rendered =
+        metrics.renderLogicalSize == size &&
+            metrics.renderCamera == const SlugCamera.identity()
+        ? engine.renderFrame(
+            logicalSize: size,
+            devicePixelRatio: metrics.effectiveDevicePixelRatio,
+            deformer: deformer,
+            layout: layout,
+            inkColor: inkColor,
+            colorPaletteIndex: colorPaletteIndex,
+            contentOffset: contentOffset,
+            motion: motion,
+            selection: selection,
+            selectionColor: selectionColor,
+            caretOffset: caretOffset,
+            caretAffinity: caretAffinity,
+            caretColor: caretColor,
+            caretWidth: caretWidth,
+            isolateOutput: canRetain,
+            tuning: renderTuning,
+            telemetry: telemetry,
+          )
+        : engine.renderLayers(
+            logicalSize: metrics.renderLogicalSize,
+            devicePixelRatio: metrics.effectiveDevicePixelRatio,
+            layers: [
+              SlugLayer(
+                deformer: deformer,
+                layout: layout,
+                inkColor: inkColor,
+                colorPaletteIndex: colorPaletteIndex,
+                contentOffset: contentOffset,
+                sheetRect: Offset.zero & size,
+                motion: motion,
+                selection: selection,
+                selectionColor: selectionColor,
+                caretOffset: caretOffset,
+                caretAffinity: caretAffinity,
+                caretColor: caretColor,
+                caretWidth: caretWidth,
+              ),
+            ],
+            isolateOutput: canRetain,
+            camera: metrics.renderCamera,
+            tuning: renderTuning,
+            telemetry: telemetry,
+          );
+    if (rendered == null) {
       return;
     }
+    final ui.Image image = rendered;
 
     if (canRetain) {
       retainedCache.store(
@@ -742,12 +784,7 @@ final class _SlugTextPainter extends CustomPainter {
           image.width.toDouble(),
           image.height.toDouble(),
         );
-        canvas.drawImageRect(
-          image,
-          src,
-          Offset.zero & size,
-          Paint()..filterQuality = FilterQuality.none,
-        );
+        canvas.drawImageRect(image, src, metrics.destinationRect, blitPaint);
       });
     } else {
       try {
@@ -758,12 +795,7 @@ final class _SlugTextPainter extends CustomPainter {
             image.width.toDouble(),
             image.height.toDouble(),
           );
-          canvas.drawImageRect(
-            image,
-            src,
-            Offset.zero & size,
-            Paint()..filterQuality = FilterQuality.none,
-          );
+          canvas.drawImageRect(image, src, metrics.destinationRect, blitPaint);
         });
       } finally {
         // HARDWARE INVARIANT #3: Dispose transient ui.Image immediately after

@@ -202,12 +202,14 @@ final class _GalleryStudioScreenState extends State<GalleryStudioScreen>
     if (_benchmarkRunner?.isRunning ?? false) return;
 
     _benchmarkRunner?.dispose();
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
     final runner = GalleryBenchmarkRunner(
       engine: engine,
       fonts: fonts,
       telemetry: _telemetry,
       tuningProvider: () => _tuning,
       totalFrames: widget.benchmarkFrameCount,
+      devicePixelRatio: dpr,
       onProgress: (progress) {
         if (!mounted) return;
         setState(() => _benchmarkProgress = progress);
@@ -496,32 +498,38 @@ final class _GalleryStudioScreenState extends State<GalleryStudioScreen>
                   _updateTuning(_tuning.copyWith(opticalStemBoost: v)),
             ),
             const SizedBox(width: 14),
-            ValueListenableBuilder<SlugFrameSample?>(
-              valueListenable: _latestSampleNotifier,
-              builder: (context, sample, _) {
-                final readout = report != null
-                    ? 'Bench p50/p95/p99: '
-                          '${report.summary.cpuEncode.p50Ms.toStringAsFixed(2)}/'
-                          '${report.summary.cpuEncode.p95Ms.toStringAsFixed(2)}/'
-                          '${report.summary.cpuEncode.p99Ms.toStringAsFixed(2)}ms · '
-                          'ring=${report.colorRingTextureCount} · '
-                          'retained=${report.retainedSnapshotCount} · '
-                          'meshes=${report.cachedMeshCount}'
-                    : (sample != null && hasGpu
-                          ? 'enc=${sample.cpuEncodeMs.toStringAsFixed(2)}ms · '
-                                'draws=${sample.drawCallCount} · '
-                                'ring=${engine.colorRingTextureCount} · '
-                                'retained=${engine.retainedSnapshotCount} · '
-                                'meshes=${engine.cachedMeshCount}'
-                          : 'ring=0 · retained=0 · meshes=0');
-                return SlugLabel(
-                  readout,
-                  engine: engine,
-                  fontChain: _fonts?.codeEmojiChain,
-                  fontSize: 11.5,
-                  color: const Color(0xFF93C5FD),
-                );
-              },
+            RepaintBoundary(
+              child: ValueListenableBuilder<SlugFrameSample?>(
+                valueListenable: _latestSampleNotifier,
+                builder: (context, sample, _) {
+                  final readout = report != null
+                      ? 'Bench p50/p95/p99: '
+                            '${report.summary.cpuEncode.p50Ms.toStringAsFixed(2)}/'
+                            '${report.summary.cpuEncode.p95Ms.toStringAsFixed(2)}/'
+                            '${report.summary.cpuEncode.p99Ms.toStringAsFixed(2)}ms · '
+                            'ring=${report.colorRingTextureCount} · '
+                            'retained=${report.retainedSnapshotCount} · '
+                            'meshes=${report.cachedMeshCount}'
+                      : (sample != null && hasGpu
+                            ? 'enc=${sample.cpuEncodeMs.toStringAsFixed(2)}ms · '
+                                  'draws=${sample.drawCallCount} · '
+                                  'fb=${sample.framebufferWidth}x${sample.framebufferHeight} · '
+                                  'ring=${engine.colorRingTextureCount} · '
+                                  'retained=${engine.retainedSnapshotCount} · '
+                                  'meshes=${engine.cachedMeshCount}'
+                            : 'ring=0 · retained=0 · meshes=0');
+                  return Text(
+                    readout,
+                    key: const Key('toolbar_telemetry_readout'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontFamily: 'Consolas',
+                      color: Color(0xFF93C5FD),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  );
+                },
+              ),
             ),
           ],
         ),

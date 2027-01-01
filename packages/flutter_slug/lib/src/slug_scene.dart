@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -10,6 +9,7 @@ import 'slug_cache_overlay.dart';
 import 'slug_camera.dart';
 import 'slug_engine.dart';
 import 'slug_layer.dart';
+import 'slug_surface_target.dart';
 import 'telemetry.dart';
 import 'timeline_spans.dart';
 import 'tuning.dart';
@@ -65,6 +65,8 @@ final class _SlugSceneRetainedBox {
   SlugTuning? tuning;
   Size? size;
   double? dpr;
+  int? targetPhysicalWidth;
+  int? targetPhysicalHeight;
   int? scaleKeyX;
   int? scaleKeyY;
   int? atlasEpoch;
@@ -79,6 +81,8 @@ final class _SlugSceneRetainedBox {
     required SlugTuning nextTuning,
     required Size nextSize,
     required double nextDpr,
+    required int nextTargetPhysicalWidth,
+    required int nextTargetPhysicalHeight,
     required int nextScaleKeyX,
     required int nextScaleKeyY,
     required int nextEpoch,
@@ -92,6 +96,8 @@ final class _SlugSceneRetainedBox {
     tuning = nextTuning;
     size = nextSize;
     dpr = nextDpr;
+    targetPhysicalWidth = nextTargetPhysicalWidth;
+    targetPhysicalHeight = nextTargetPhysicalHeight;
     scaleKeyX = nextScaleKeyX;
     scaleKeyY = nextScaleKeyY;
     atlasEpoch = nextEpoch;
@@ -108,6 +114,8 @@ final class _SlugSceneRetainedBox {
     tuning = null;
     size = null;
     dpr = null;
+    targetPhysicalWidth = null;
+    targetPhysicalHeight = null;
     scaleKeyX = null;
     scaleKeyY = null;
     atlasEpoch = null;
@@ -244,8 +252,8 @@ final class _SlugSceneState extends State<SlugScene> {
       return const SizedBox.expand();
     }
 
-    return CustomPaint(
-      painter: _SlugScenePainter(
+    return SlugSurfacePaintBox(
+      delegate: _SlugScenePainter(
         engine: engine,
         layers: widget.layers,
         backgroundColor: widget.backgroundColor,
@@ -259,7 +267,7 @@ final class _SlugSceneState extends State<SlugScene> {
   }
 }
 
-final class _SlugScenePainter extends CustomPainter {
+final class _SlugScenePainter extends SlugSurfacePaintDelegate {
   const _SlugScenePainter({
     required this.engine,
     required this.layers,
@@ -289,17 +297,62 @@ final class _SlugScenePainter extends CustomPainter {
     .aggressiveCache => true,
   };
 
+  List<SlugLayer> _resolveRenderLayers(Size widgetSize, Size renderSize) {
+    if (renderSize == widgetSize || !layers.any((l) => l.sheetRect == null)) {
+      return layers;
+    }
+    final defaultRect = Offset.zero & widgetSize;
+    return [
+      for (final l in layers)
+        if (l.sheetRect != null)
+          l
+        else
+          SlugLayer(
+            deformer: l.deformer,
+            layout: l.layout,
+            inkColor: l.inkColor,
+            colorPaletteIndex: l.colorPaletteIndex,
+            contentOffset: l.contentOffset,
+            versoLayout: l.versoLayout,
+            versoInkColor: l.versoInkColor,
+            sheetColor: l.sheetColor,
+            backSheetColor: l.backSheetColor,
+            sheetRect: defaultRect,
+            sheetCornerRadius: l.sheetCornerRadius,
+            sheetBorderWidth: l.sheetBorderWidth,
+            sheetBorderColor: l.sheetBorderColor,
+            meshCacheKey: l.meshCacheKey,
+            versoMeshCacheKey: l.versoMeshCacheKey,
+            motion: l.motion,
+            receiveDropShadow: l.receiveDropShadow,
+            spreadSide: l.spreadSide,
+            gutterShadowStrength: l.gutterShadowStrength,
+            paperGrainIntensity: l.paperGrainIntensity,
+            selection: l.selection,
+            selectionColor: l.selectionColor,
+            caretOffset: l.caretOffset,
+            caretAffinity: l.caretAffinity,
+            caretColor: l.caretColor,
+            caretWidth: l.caretWidth,
+          ),
+    ];
+  }
+
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size size, Matrix4 logicalToRoot) {
     if (size.width <= 0.0 || size.height <= 0.0 || engine.isDisposed) {
       return;
     }
 
-    final m = canvas.getTransform();
-    final scaleKeyX = (math.sqrt(m[0] * m[0] + m[1] * m[1]) * 1000.0).round();
-    final scaleKeyY = (math.sqrt(m[4] * m[4] + m[5] * m[5]) * 1000.0).round();
+    final metrics = SlugSurfaceMetrics.resolve(
+      logicalSize: size,
+      devicePixelRatio: devicePixelRatio,
+      logicalToRoot: logicalToRoot,
+      camera: camera,
+    );
     final canRetain = _canRetain;
     final cached = retainedCache.image;
+    final blitPaint = Paint()..filterQuality = metrics.filterQuality;
 
     if (canRetain &&
         cached != null &&
@@ -311,8 +364,10 @@ final class _SlugScenePainter extends CustomPainter {
         retainedCache.tuning == tuning &&
         retainedCache.size == size &&
         retainedCache.dpr == devicePixelRatio &&
-        retainedCache.scaleKeyX == scaleKeyX &&
-        retainedCache.scaleKeyY == scaleKeyY &&
+        retainedCache.targetPhysicalWidth == metrics.targetPhysicalWidth &&
+        retainedCache.targetPhysicalHeight == metrics.targetPhysicalHeight &&
+        retainedCache.scaleKeyX == metrics.scaleKeyX &&
+        retainedCache.scaleKeyY == metrics.scaleKeyY &&
         retainedCache.atlasEpoch == engine.atlasEpoch) {
       final sw = Stopwatch()..start();
       SlugTimelineSpans.traceSync(SlugTimelineSpans.present, () {
@@ -324,8 +379,8 @@ final class _SlugScenePainter extends CustomPainter {
             cached.width.toDouble(),
             cached.height.toDouble(),
           ),
-          Offset.zero & size,
-          Paint()..filterQuality = FilterQuality.none,
+          metrics.destinationRect,
+          blitPaint,
         );
       });
       if (tuning.debugOverlay == .cacheStatus) {
@@ -347,14 +402,15 @@ final class _SlugScenePainter extends CustomPainter {
     final renderTuning = tuning.debugOverlay == .cacheStatus
         ? tuning.copyWith(debugOverlay: .none)
         : tuning;
+    final renderLayers = _resolveRenderLayers(size, metrics.renderLogicalSize);
 
     final image = engine.renderLayers(
-      logicalSize: size,
-      devicePixelRatio: devicePixelRatio,
-      layers: layers,
+      logicalSize: metrics.renderLogicalSize,
+      devicePixelRatio: metrics.effectiveDevicePixelRatio,
+      layers: renderLayers,
       backgroundColor: backgroundColor,
       isolateOutput: canRetain,
-      camera: camera,
+      camera: metrics.renderCamera,
       tuning: renderTuning,
       telemetry: telemetry,
     );
@@ -370,8 +426,10 @@ final class _SlugScenePainter extends CustomPainter {
         nextTuning: tuning,
         nextSize: size,
         nextDpr: devicePixelRatio,
-        nextScaleKeyX: scaleKeyX,
-        nextScaleKeyY: scaleKeyY,
+        nextTargetPhysicalWidth: metrics.targetPhysicalWidth,
+        nextTargetPhysicalHeight: metrics.targetPhysicalHeight,
+        nextScaleKeyX: metrics.scaleKeyX,
+        nextScaleKeyY: metrics.scaleKeyY,
         nextEpoch: engine.atlasEpoch,
       );
       SlugTimelineSpans.traceSync(SlugTimelineSpans.present, () {
@@ -383,8 +441,8 @@ final class _SlugScenePainter extends CustomPainter {
             image.width.toDouble(),
             image.height.toDouble(),
           ),
-          Offset.zero & size,
-          Paint()..filterQuality = FilterQuality.none,
+          metrics.destinationRect,
+          blitPaint,
         );
       });
     } else {
@@ -398,8 +456,8 @@ final class _SlugScenePainter extends CustomPainter {
               image.width.toDouble(),
               image.height.toDouble(),
             ),
-            Offset.zero & size,
-            Paint()..filterQuality = FilterQuality.none,
+            metrics.destinationRect,
+            blitPaint,
           );
         });
       } finally {

@@ -1111,8 +1111,14 @@ final class SlugEngineBackend {
     return SlugTimelineSpans.traceSync(SlugTimelineSpans.renderFrame, () {
       final encodeSw = Stopwatch()..start();
 
-      final physW = math.max(1, (logicalSize.width * devicePixelRatio).ceil());
-      final physH = math.max(1, (logicalSize.height * devicePixelRatio).ceil());
+      final physW = math.max(
+        1,
+        (logicalSize.width * devicePixelRatio - 1e-6).ceil(),
+      );
+      final physH = math.max(
+        1,
+        (logicalSize.height * devicePixelRatio - 1e-6).ceil(),
+      );
       _ensureCanvasSize(physW, physH);
 
       _pollTimerQuery();
