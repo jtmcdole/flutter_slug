@@ -4,18 +4,19 @@ This specification defines golden comparison rules across GPUs, test execution t
 
 ## 1. Test Targets and Commands
 
-Every pull request must pass static analysis, pure-Dart unit tests, native Impeller golden tests, and Chrome Wasm golden tests.
+Every pull request runs fast deterministic unit tests, static analysis, `dart doc` link validation, and Web Wasm builds on GitHub CI. Heavy hardware GPU suites (pixel goldens, 500-frame soak, and 1080p performance gates) are tagged `local-gpu` in `packages/flutter_slug/dart_test.yaml` so cloud VMs exclude them while workstations run the full suite on real GPU hardware before releases.
 
-| Suite | Platform | Working Directory | Command |
+| Suite | Scope | Working Directory | Command |
 | :--- | :--- | :--- | :--- |
-| Static analysis | Workspace root | `.` | `dart analyze` |
-| Pure Dart font core (VM + FFI) | Dart VM | `packages/slug_font` | `dart test` |
-| Pure Dart font core (Wasm) | Headless Chrome | `packages/slug_font` | `dart test -p chrome --compiler dart2wasm` |
-| Native Impeller goldens | Linux (`ubuntu-24.04` + Mesa Lavapipe) | `packages/flutter_slug` | `xvfb-run -a flutter test --enable-impeller --enable-flutter-gpu` |
-| Web Wasm goldens | Headless Chrome (`--wasm` / Skwasm) | `packages/flutter_slug` | `flutter test --platform chrome --wasm` |
-| App smoke + Wasm bundle | Host + Web | `apps/gallery_bench` | `flutter test` and `flutter build web --wasm` |
+| Static analysis | CI & local | `.` | `dart analyze` |
+| Pure Dart font core (VM + FFI) | CI & local | `packages/slug_font` | `dart test -j 2` |
+| Pure Dart font core (Wasm) | CI & local | `packages/slug_font` | `dart test -p chrome --compiler dart2wasm -j 2` |
+| `flutter_slug` unit & Impeller smoke | CI (`ubuntu-24.04` Lavapipe) & local (`melos run test:ci`) | `packages/flutter_slug` | `xvfb-run -a flutter test --concurrency=2 --exclude-tags=local-gpu --enable-impeller --enable-flutter-gpu` |
+| `flutter_slug` full hardware GPU (`local-gpu` goldens, soak, 1080p perf) | Local hardware GPU (`melos run test:gpu`) | `packages/flutter_slug` | `flutter test --concurrency=4 --enable-impeller --enable-flutter-gpu` |
+| App unit tests & Web Wasm builds | CI & local | `apps/gallery_bench`, `apps/maltese_reader` | `flutter test` and `flutter build web --wasm` |
+| App Impeller GPU tests | Local hardware GPU (`melos run test:gpu`) | `apps/gallery_bench`, `apps/maltese_reader` | `flutter test --enable-impeller --enable-flutter-gpu` |
 
-On Linux CI (`ubuntu-24.04`), software Vulkan runs via Mesa Lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`). On Windows hosts with Flutter 3.50.4, `_localCanvasKitHandler` in `flutter_tools/lib/src/test/flutter_web_platform.dart` checks `fullPath.startsWith('canvaskit/')` against backslash paths, so `flutter test --platform chrome --wasm` must run on Linux or macOS CI while Windows verifies `dart2wasm` compilation, `dart test -p chrome --compiler dart2wasm`, and `flutter build web --wasm`.
+On Linux CI (`ubuntu-24.04`), software Vulkan runs via Mesa Lavapipe (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`). On Windows hosts with Flutter 3.50.4, `_localCanvasKitHandler` in `flutter_tools/lib/src/test/flutter_web_platform.dart` checks `fullPath.startsWith('canvaskit/')` against backslash paths, so `flutter test --platform chrome --wasm` is not run on Windows or GPUless cloud CI; instead `slug_font.yml` verifies `dart2wasm` + `harfbuzz.wasm` in headless Chrome and `apps.yml` verifies `flutter build web --wasm`.
 
 ## 2. Fuzzy Golden Comparator Across GPUs
 

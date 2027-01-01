@@ -66,8 +66,17 @@ melos:
       packageFilters:
         scope: slug_font
 
-    test:flutter_slug:
-      description: Run flutter_slug Impeller flutter_gpu tests.
+    test:flutter_slug:ci:
+      description: Run fast flutter_slug unit and Impeller smoke tests (excluding local-gpu).
+      exec:
+        concurrency: 1
+        command: flutter test --concurrency=4 --exclude-tags=local-gpu --enable-impeller --enable-flutter-gpu
+        failFast: true
+      packageFilters:
+        scope: flutter_slug
+
+    test:flutter_slug:gpu:
+      description: Run full flutter_slug Impeller flutter_gpu suite including local-gpu goldens, soak, and 1080p perf gates.
       exec:
         concurrency: 1
         command: flutter test --concurrency=4 --enable-impeller --enable-flutter-gpu
@@ -97,12 +106,25 @@ melos:
           - gallery_bench
           - maltese_reader
 
+    test:ci:
+      description: Run fast CI unit suites across packages and apps (excludes local-gpu).
+      steps:
+        - test:slug_font:vm
+        - test:flutter_slug:ci
+        - test:apps:cpu
+
+    test:gpu:
+      description: Run full hardware Impeller GPU suites (goldens, soak, 1080p perf gates, and app GPU tests).
+      steps:
+        - test:flutter_slug:gpu
+        - test:apps:gpu
+
     test:
-      description: Run unit and Impeller GPU tests across packages and apps.
+      description: Run unit, Wasm, and full hardware Impeller GPU tests across packages and apps.
       steps:
         - test:slug_font:vm
         - test:slug_font:wasm
-        - test:flutter_slug
+        - test:flutter_slug:gpu
         - test:apps:cpu
         - test:apps:gpu
 

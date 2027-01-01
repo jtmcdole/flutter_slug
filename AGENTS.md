@@ -45,15 +45,24 @@ These four invariants were verified on real hardware in the `gpu_text` prototype
 
 ## Verification Commands
 
-Run `dart analyze` from the repo root, and run package tests from each package directory so native build hooks (`harfbuzz_ffi`, `flutter_gpu_shaders`) execute (on Windows PowerShell, chain commands with `;`):
+Run `dart analyze` from the repo root, and run package tests from each package directory so native build hooks (`harfbuzz_ffi`, `flutter_gpu_shaders`) execute (on Windows PowerShell, chain commands with `;`).
+
+Heavy GPU suites in `packages/flutter_slug` (pixel goldens, 500-frame soak, and 1080p performance gates) are tagged `local-gpu` in `packages/flutter_slug/dart_test.yaml`:
+- **CI / fast unit checks (`dart run melos run test:ci`):** Exclude `local-gpu` on `flutter_slug` (`--exclude-tags=local-gpu --enable-impeller --enable-flutter-gpu`), run `slug_font` VM + Chrome `dart2wasm` tests, and run CPU `flutter test` plus `flutter build web --wasm` on the apps.
+- **Full local hardware GPU verification (`dart run melos run test:gpu`):** Run the full `flutter_slug` Impeller suite (including `local-gpu` goldens, soak, and 1080p perf gates) and app Impeller GPU tests on a workstation with hardware Vulkan/Metal/D3D11 before releases.
 
 ```bash
 dart analyze
 (cd packages/slug_font && dart test && dart test -p chrome --compiler dart2wasm)
-(cd packages/flutter_slug && flutter test --enable-impeller --enable-flutter-gpu)
-(cd packages/flutter_slug && flutter test --platform chrome --wasm)
-(cd apps/gallery_bench && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
-(cd apps/maltese_reader && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
+# Fast CI unit + Impeller smoke suite (skips local-gpu goldens/soak/perf):
+(cd packages/flutter_slug && flutter test --concurrency=4 --exclude-tags=local-gpu --enable-impeller --enable-flutter-gpu)
+# Full local hardware GPU suite (includes local-gpu goldens, soak, and 1080p perf gates):
+(cd packages/flutter_slug && flutter test --concurrency=4 --enable-impeller --enable-flutter-gpu)
+(cd apps/gallery_bench && flutter test && flutter build web --wasm)
+(cd apps/maltese_reader && flutter test && flutter build web --wasm)
+# Local hardware GPU app verification:
+(cd apps/gallery_bench && flutter test --enable-impeller --enable-flutter-gpu)
+(cd apps/maltese_reader && flutter test --enable-impeller --enable-flutter-gpu)
 ```
 
 Read `docs/STATUS.md` before starting a new step to confirm entry criteria and active scope.
