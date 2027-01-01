@@ -1,6 +1,7 @@
 name: flutter_slug_workspace
 description: Monorepo workspace for flutter_slug pure-GPU vector typography.
 publish_to: none
+repository: https://github.com/jtmcdole/flutter_slug
 
 environment:
   sdk: ^3.11.0
@@ -14,3 +15,97 @@ workspace:
 
 dev_dependencies:
   lints: ^6.0.0
+  melos: ^8.0.0
+
+melos:
+  command:
+    version:
+      includeScopes: true
+      linkToCommits: true
+      workspaceChangelog: true
+      updateChangelog: true
+      updateDependentsConstraints: true
+      updateDependentsVersions: true
+      gitTagVersion: true
+      gitCommitVersion: true
+      versionPrivatePackages: false
+      fetchTags: true
+      message: |
+        chore(release): publish packages
+
+        {new_package_versions}
+  scripts:
+    analyze:
+      run: dart analyze
+      description: Run static analysis across the workspace.
+
+    doc:
+      description: Validate dartdoc links for all publishable packages.
+      exec:
+        concurrency: 1
+        command: dart doc --validate-links
+        failFast: true
+      packageFilters:
+        noPrivate: true
+
+    test:slug_font:vm:
+      description: Run slug_font VM and HarfBuzz FFI unit tests.
+      exec:
+        concurrency: 1
+        command: dart test -j 4
+        failFast: true
+      packageFilters:
+        scope: slug_font
+
+    test:slug_font:wasm:
+      description: Run slug_font Chrome dart2wasm unit tests.
+      exec:
+        concurrency: 1
+        command: dart test -p chrome --compiler dart2wasm -j 4
+        failFast: true
+      packageFilters:
+        scope: slug_font
+
+    test:flutter_slug:
+      description: Run flutter_slug Impeller flutter_gpu tests.
+      exec:
+        concurrency: 1
+        command: flutter test --concurrency=4 --enable-impeller --enable-flutter-gpu
+        failFast: true
+      packageFilters:
+        scope: flutter_slug
+
+    test:apps:cpu:
+      description: Run CPU widget tests across showcase apps.
+      exec:
+        concurrency: 1
+        command: flutter test
+        failFast: true
+      packageFilters:
+        scope:
+          - gallery_bench
+          - maltese_reader
+
+    test:apps:gpu:
+      description: Run Impeller flutter_gpu tests across showcase apps.
+      exec:
+        concurrency: 1
+        command: flutter test --enable-impeller --enable-flutter-gpu
+        failFast: true
+      packageFilters:
+        scope:
+          - gallery_bench
+          - maltese_reader
+
+    test:
+      description: Run unit and Impeller GPU tests across packages and apps.
+      steps:
+        - test:slug_font:vm
+        - test:slug_font:wasm
+        - test:flutter_slug
+        - test:apps:cpu
+        - test:apps:gpu
+
+    publish:dry-run:
+      run: dart run melos publish --no-private --dry-run
+      description: Run pub publish --dry-run for all publishable packages.

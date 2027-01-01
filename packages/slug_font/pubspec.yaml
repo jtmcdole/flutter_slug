@@ -3,10 +3,24 @@ description: >-
   Pure Dart OpenType shaping, outline extraction, and Lengyel Slug atlas
   packing backed by HarfBuzz (FFI on IO, Wasm on Web).
 version: 0.1.0
-repository: https://github.com/jtmcdole/flutter_slug
+repository: https://github.com/jtmcdole/flutter_slug/tree/main/packages/slug_font
 issue_tracker: https://github.com/jtmcdole/flutter_slug/issues
-publish_to: none
 resolution: workspace
+
+topics:
+  - typography
+  - font
+  - opentype
+  - harfbuzz
+  - text
+
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:
+  web:
 
 environment:
   sdk: ^3.11.0

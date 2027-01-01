@@ -14,6 +14,7 @@ Last updated: 2026-12-31
 | Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, `dart doc` validation, READMEs, release hardening | Complete |
 | Publish-Prep Step 1 | Deduplicate `.ttf` fonts into `packages/slug_test_fonts` and `harfbuzz.wasm` into `packages/slug_font`, verbatim license compliance + `LicenseRegistry`, `pub.dev` metadata / `CHANGELOG.md` / `.pubignore` | Complete |
 | Publish-Prep Step 2 | Promote book-grade typography (`SlugTextAlign`, `firstLineIndent`, `sliceLines`, `compose`), 2-up book spread + gutter AO + paper grain + `SlugCamera` into `slug_font` & `flutter_slug`, and port `../gpu_text` completely to `apps/maltese_reader` (253-page pressure test) | Complete |
+| Publish-Prep Step 3 | Parallelized CI jobs, split soak/perf test isolates, Melos 8+ release/OIDC `pub.dev` workflows (`release-prepare.yml`, `release-tag.yml`, `release-publish.yml`), publishable `slug_font` & `flutter_slug` metadata (GitHub Pages left manual) | Complete |
 
 ## Step 1 Deliverables Checklist
 
@@ -89,7 +90,7 @@ Last updated: 2026-12-31
   - **Tab 3 (`KineticHudTab`):** Switchable `flat` / `planar3D` / `curvedPanel` / `wave` deformer playground with live `.cascade` / word-pop `SlugGlyphMotionModifier` scrubbers and click/drag text selection + caret stepping visibly slicing 1/3 and 2/3 across `ffi`, `ffl`, `!==`, and `=>` ligatures directly on 3D surfaces
   - **Tab 4 (`FontLabTab`):** Runtime `.ttf`/`.otf` font loading via pure HTML `<input type="file">` + `window` drag-and-drop on Web and local filesystem path + OS system font discovery on Desktop (zero native plugin bloat), emoji fallback chain toggles, full `SlugFontFeatures` (`SlugLigatureMode`, `SlugNumericFigure`, `kern`, `smallCaps`, `slashedZero`, `ss01`..`ss05`), and variable axis sliders (`wght`, `slnt`, `GRAD`)
   - **Global Diagnostic Toolbar & Drawer (`StudioDiagnosticDrawer` + `GalleryBenchmarkRunner`):** Live `SlugDebugOverlayMode`, `SlugRenderPolicy`, and `opticalStemBoost` toggles, live GPU resource counters, and one-click **600-Frame Benchmark Sweep** reporting `p50`/`p95`/`p99` `cpuEncodeMs`, `gpuTimeMs`, `meshBuildMs`, `drawCallCount`, `colorRingTextureCount`, `retainedSnapshotCount`, and `cachedMeshCount`
-- [x] **Automated Memory Soak & Performance Gates (`step5_soak_and_perf_gates_test.dart` + `apps/gallery_bench/test/widget_test.dart`):**
+- [x] **Automated Memory Soak & Performance Gates (`step5_memory_soak_test.dart`, `step5_perf_gates_test.dart` + `apps/gallery_bench/test/widget_test.dart`):**
   - 500-frame multi-mode soak cycling all 5 `SlugDeformer`s, animated `SlugCascadeGlyphMotion`, incremental `ensureLayoutBaked` across all 5 vendored fonts + variable weight siblings, 5 framebuffer resize/DPR steps, and 6 `autoRetained` `SlugText` + `SlugScene` mount/unmount cycles asserting `colorRingTextureCount <= 4`, `stencilTextureCount <= 1`, `cachedMeshCount <= 24`, and `retainedSnapshotCount == 0`
   - Steady-state 1080p (`1920x1080`) latency gates recording exact `p50`/`p95`/`p99` with `meshBuild.p99Ms == 0.0` and CI-safe Lavapipe/Wasm bounds
   - `apps/gallery_bench` widget tests exercising all 4 tabs, every debug overlay and render policy, control interactions, and a 24-frame automated GPU benchmark sweep (passing cleanly under both plain `flutter test` and `flutter test --enable-impeller --enable-flutter-gpu`; CI updated to run both)
@@ -145,6 +146,13 @@ Last updated: 2026-12-31
 | Duplication, leak & hygiene gates | `git ls-files '*.ttf'` = `5`; `git ls-files '*.wasm'` = `1`; `0` custom engine leaks in `apps/maltese_reader/lib`; `0` CRLF files; `0` `_tmp_*`/`_diag_*` files | Strict zero duplication and LF-only hygiene |
 | Full Verification Matrix | `dart analyze`: `0` issues; `slug_font`: `48/48` VM + `46/46` Chrome Wasm + `dart doc` (`0` warnings); `flutter_slug`: `52/52` Impeller `--enable-flutter-gpu` + `dart doc` (`0` warnings); `gallery_bench`: `3/3` CPU + **5/5 consecutive** Impeller GPU (`3/3`) + `flutter build web --wasm` (`50.8s`); `maltese_reader`: `3/3` CPU + `3/3` Impeller GPU + `flutter build web --wasm` (`47.0s`) | Both Web Wasm builds ship all 9 raw GLSL shaders + `harfbuzz.wasm` + canonical `slug_test_fonts` (zero `.shaderbundle` on Web). Note: Windows `flutter test --platform chrome --wasm` hits Flutter 3.50's known `flutter.js` iframe host stall (CI Linux runs Chrome Wasm goldens). |
 
+## Publish-Prep Step 3 Deliverables Checklist (CI Parallelization & Melos 8+ Release Workflows)
+
+- [x] **Parallelized `.github/workflows/ci.yml`:** Replaced sequential `verify` job with 5 independent parallel jobs (`lint_and_docs`, `slug_font`, `flutter_slug_impeller`, `flutter_slug_wasm`, and `apps` matrix `[gallery_bench, maltese_reader]` with `fail-fast: false`), SHA-pinned actions, top-level `permissions: {}`, and concurrency cancel-in-progress on PRs. Left GitHub Pages deployment completely manual (no `pages.yml` or `gh-pages` workflow).
+- [x] **Parallel test isolate split:** Split `step5_soak_and_perf_gates_test.dart` into `step5_memory_soak_test.dart` and `step5_perf_gates_test.dart` so `--concurrency=4` executes the 500-frame soak and 1080p latency gate concurrently across isolates.
+- [x] **Melos 8+ workspace & publishable packages:** Added `melos: ^8.0.0` (`8.11.1`) and `melos:` config (`command.version` + `analyze`, `doc`, `test`, `publish:dry-run` scripts) to root `pubspec.yaml`; removed `publish_to: none` and added `topics:` + `platforms:` + package-scoped `repository:` URLs on `packages/slug_font` and `packages/flutter_slug` while keeping `slug_test_fonts`, `gallery_bench`, and `maltese_reader` private (`publish_to: none`).
+- [x] **`termui`-style Melos 8+ release & `pub.dev` OIDC workflows:** Added `.github/workflows/release-prepare.yml` (`workflow_dispatch` `standard`/`prerelease`/`graduate` + `MY_PAT` PR creation), `.github/workflows/release-tag.yml` (`chore(release):` `<package>-v<version>` tag creation + publish dispatch), and `.github/workflows/release-publish.yml` (`push: tags: ['*-v*']` + `workflow_dispatch`, `id-token: write` OIDC automated publishing).
+
 ## Review Gate
 
-Publish-Prep Step 2 is complete and verified. Paused for user review before publishing / Step 3.
+Publish-Prep Step 3 is complete and verified. Paused for user review before committing and publishing initial `0.1.0` releases.
