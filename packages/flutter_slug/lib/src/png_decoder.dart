@@ -80,7 +80,9 @@ DecodedPngImage decodePngToPremulRgba(Uint8List bytes) {
           );
         }
         if (interlace != 0 && interlace != 1) {
-          throw FormatException('Unsupported PNG interlace method: $interlace.');
+          throw FormatException(
+            'Unsupported PNG interlace method: $interlace.',
+          );
         }
       case 0x504C5445: // PLTE
         palette = Uint8List.sublistView(bytes, dataStart, dataEnd);
@@ -282,16 +284,20 @@ void _decodePassToPremulRgba({
   required Uint8List? transparency,
 }) {
   final maxSample = (1 << bitDepth) - 1;
-  final trnsGray = (colorType == 0 && transparency != null && transparency.length >= 2)
+  final trnsGray =
+      (colorType == 0 && transparency != null && transparency.length >= 2)
       ? ((transparency[0] << 8) | transparency[1])
       : -1;
-  final trnsR = (colorType == 2 && transparency != null && transparency.length >= 6)
+  final trnsR =
+      (colorType == 2 && transparency != null && transparency.length >= 6)
       ? ((transparency[0] << 8) | transparency[1])
       : -1;
-  final trnsG = (colorType == 2 && transparency != null && transparency.length >= 6)
+  final trnsG =
+      (colorType == 2 && transparency != null && transparency.length >= 6)
       ? ((transparency[2] << 8) | transparency[3])
       : -1;
-  final trnsB = (colorType == 2 && transparency != null && transparency.length >= 6)
+  final trnsB =
+      (colorType == 2 && transparency != null && transparency.length >= 6)
       ? ((transparency[4] << 8) | transparency[5])
       : -1;
 
@@ -424,7 +430,9 @@ Uint8List _inflateZlib(Uint8List data) {
   final cmf = data[0];
   final flg = data[1];
   if ((cmf & 0x0F) != 8) {
-    throw FormatException('Unsupported zlib compression method: ${cmf & 0x0F}.');
+    throw FormatException(
+      'Unsupported zlib compression method: ${cmf & 0x0F}.',
+    );
   }
   if (((cmf << 8) | flg) % 31 != 0) {
     throw const FormatException('Invalid zlib header checksum.');
@@ -572,7 +580,9 @@ final class _ByteBufferBuilder {
 
   void copyBackReference(int distance, int length) {
     if (distance <= 0 || distance > _len) {
-      throw FormatException('Invalid DEFLATE back-reference distance: $distance.');
+      throw FormatException(
+        'Invalid DEFLATE back-reference distance: $distance.',
+      );
     }
     _ensure(length);
     var src = _len - distance;
@@ -642,7 +652,25 @@ final class _HuffmanTree {
   final hclen = reader.readBits(4) + 4;
 
   const order = [
-    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+    16,
+    17,
+    18,
+    0,
+    8,
+    7,
+    9,
+    6,
+    10,
+    5,
+    11,
+    4,
+    12,
+    3,
+    13,
+    2,
+    14,
+    1,
+    15,
   ];
   final codeLenLengths = Int32List(19);
   for (var i = 0; i < hclen; i++) {
@@ -695,22 +723,131 @@ final _HuffmanTree _fixedDistTree = _HuffmanTree.fromCodeLengths(
 );
 
 const List<int> _lengthBases = [
-  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-  35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  13,
+  15,
+  17,
+  19,
+  23,
+  27,
+  31,
+  35,
+  43,
+  51,
+  59,
+  67,
+  83,
+  99,
+  115,
+  131,
+  163,
+  195,
+  227,
+  258,
 ];
 
 const List<int> _lengthExtraBits = [
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-  3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  2,
+  2,
+  2,
+  2,
+  3,
+  3,
+  3,
+  3,
+  4,
+  4,
+  4,
+  4,
+  5,
+  5,
+  5,
+  5,
+  0,
 ];
 
 const List<int> _distBases = [
-  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
-  257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289,
-  16385, 24577,
+  1,
+  2,
+  3,
+  4,
+  5,
+  7,
+  9,
+  13,
+  17,
+  25,
+  33,
+  49,
+  65,
+  97,
+  129,
+  193,
+  257,
+  385,
+  513,
+  769,
+  1025,
+  1537,
+  2049,
+  3073,
+  4097,
+  6145,
+  8193,
+  12289,
+  16385,
+  24577,
 ];
 
 const List<int> _distExtraBits = [
-  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
-  7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  2,
+  2,
+  3,
+  3,
+  4,
+  4,
+  5,
+  5,
+  6,
+  6,
+  7,
+  7,
+  8,
+  8,
+  9,
+  9,
+  10,
+  10,
+  11,
+  11,
+  12,
+  12,
+  13,
+  13,
 ];

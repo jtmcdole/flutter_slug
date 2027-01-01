@@ -56,142 +56,136 @@ int _countInkPixels(Uint8List rgba, {int minAlpha = 20}) {
 
 void main() {
   group('Step 4 Pure Motion Table & Surface Hit Mapper', () {
-    test(
-      'SlugMotionTable evaluates cascade endpoints, monotonic stagger, and '
-      'explicit cluster transforms cleanly',
-      () {
-        const count = 12;
-        final atZero = SlugMotionTable.evaluateCluster(
-          motion: const SlugGlyphMotionModifier.cascade(
-            progress: 0.0,
-            stagger: 0.06,
-            entryOffset: Offset(0, 16),
-            startScale: 0.8,
-          ),
-          clusterIndex: 0,
-          clusterCount: count,
-        );
-        expect(atZero.opacity, equals(0.0));
-        expect(atZero.scale, closeTo(0.8, 1e-6));
-        expect(atZero.translation, equals(const Offset(0, 16)));
-
-        final atOne = SlugMotionTable.evaluateCluster(
-          motion: const SlugGlyphMotionModifier.cascade(
-            progress: 1.0,
-            stagger: 0.06,
-            entryOffset: Offset(0, 16),
-            startScale: 0.8,
-          ),
-          clusterIndex: count - 1,
-          clusterCount: count,
-        );
-        expect(atOne.opacity, equals(1.0));
-        expect(atOne.scale, closeTo(1.0, 1e-6));
-        expect(atOne.translation, equals(Offset.zero));
-
-        // Mid-cascade must be monotonically non-increasing across clusters.
-        const midCascade = SlugGlyphMotionModifier.cascade(
-          progress: 0.55,
+    test('SlugMotionTable evaluates cascade endpoints, monotonic stagger, and '
+        'explicit cluster transforms cleanly', () {
+      const count = 12;
+      final atZero = SlugMotionTable.evaluateCluster(
+        motion: const SlugGlyphMotionModifier.cascade(
+          progress: 0.0,
           stagger: 0.06,
-          entryOffset: Offset(0, 14),
-          startScale: 0.85,
+          entryOffset: Offset(0, 16),
+          startScale: 0.8,
+        ),
+        clusterIndex: 0,
+        clusterCount: count,
+      );
+      expect(atZero.opacity, equals(0.0));
+      expect(atZero.scale, closeTo(0.8, 1e-6));
+      expect(atZero.translation, equals(const Offset(0, 16)));
+
+      final atOne = SlugMotionTable.evaluateCluster(
+        motion: const SlugGlyphMotionModifier.cascade(
+          progress: 1.0,
+          stagger: 0.06,
+          entryOffset: Offset(0, 16),
+          startScale: 0.8,
+        ),
+        clusterIndex: count - 1,
+        clusterCount: count,
+      );
+      expect(atOne.opacity, equals(1.0));
+      expect(atOne.scale, closeTo(1.0, 1e-6));
+      expect(atOne.translation, equals(Offset.zero));
+
+      // Mid-cascade must be monotonically non-increasing across clusters.
+      const midCascade = SlugGlyphMotionModifier.cascade(
+        progress: 0.55,
+        stagger: 0.06,
+        entryOffset: Offset(0, 14),
+        startScale: 0.85,
+      );
+      var prevOpacity = 1.0;
+      for (var i = 0; i < count; i++) {
+        final c = SlugMotionTable.evaluateCluster(
+          motion: midCascade,
+          clusterIndex: i,
+          clusterCount: count,
         );
-        var prevOpacity = 1.0;
-        for (var i = 0; i < count; i++) {
-          final c = SlugMotionTable.evaluateCluster(
-            motion: midCascade,
-            clusterIndex: i,
-            clusterCount: count,
-          );
-          expect(c.opacity, lessThanOrEqualTo(prevOpacity + 1e-9));
-          prevOpacity = c.opacity;
-        }
+        expect(c.opacity, lessThanOrEqualTo(prevOpacity + 1e-9));
+        prevOpacity = c.opacity;
+      }
 
-        // Packing multiple sub-passes produces disjoint baseCluster slices.
-        final table = SlugMotionTable();
-        expect(table.isActive, isFalse);
+      // Packing multiple sub-passes produces disjoint baseCluster slices.
+      final table = SlugMotionTable();
+      expect(table.isActive, isFalse);
 
-        final staticSlice = table.append(
-          motion: const SlugGlyphMotionModifier.none(),
-          layoutClusterCount: 8,
-        );
-        expect(staticSlice.clusterCount, equals(0));
-        expect(table.isActive, isFalse);
+      final staticSlice = table.append(
+        motion: const SlugGlyphMotionModifier.none(),
+        layoutClusterCount: 8,
+      );
+      expect(staticSlice.clusterCount, equals(0));
+      expect(table.isActive, isFalse);
 
-        final s1 = table.append(motion: midCascade, layoutClusterCount: 10);
-        final s2 = table.append(
-          motion: SlugGlyphMotionModifier.clusters(const [
-            SlugClusterTransform(
-              translation: Offset(4, -6),
-              scale: 1.25,
-              rotationRadians: 0.2,
-              opacity: 0.9,
-              tintOverride: Color(0xFFFFB703),
-            ),
-          ]),
-          layoutClusterCount: 5,
-        );
-        expect(s1.baseCluster, equals(0));
-        expect(s1.clusterCount, equals(10));
-        expect(s2.baseCluster, equals(10));
-        expect(s2.clusterCount, equals(1));
-        expect(table.totalClusters, equals(11));
-        expect(table.isActive, isTrue);
-      },
-    );
-
-    test(
-      'SlugSurfaceHitMapper round-trips projectToWidget / unprojectToLayout '
-      'across flat, planar3D, curvedPanel, and wave deformers',
-      () {
-        const size = Size(600, 320);
-        const contentOffset = Offset(48, 36);
-        const sampleLayoutPt = Offset(185.5, 74.25);
-        final localPt = sampleLayoutPt + contentOffset;
-
-        final planarMatrix = Matrix4.identity()
-          ..translateByDouble(300.0, 160.0, 0.0, 1.0)
-          ..setEntry(3, 2, 0.0012)
-          ..rotateY(0.36)
-          ..rotateX(-0.15)
-          ..translateByDouble(-300.0, -160.0, 0.0, 1.0);
-
-        final deformers = <SlugDeformer>[
-          const SlugDeformer.flat(),
-          SlugDeformer.planar3D(transform: planarMatrix),
-          const SlugDeformer.curvedPanel(
-            radius: 340.0,
-            arcRadians: 0.95,
-            verticalCurvature: 0.16,
+      final s1 = table.append(motion: midCascade, layoutClusterCount: 10);
+      final s2 = table.append(
+        motion: SlugGlyphMotionModifier.clusters(const [
+          SlugClusterTransform(
+            translation: Offset(4, -6),
+            scale: 1.25,
+            rotationRadians: 0.2,
+            opacity: 0.9,
+            tintOverride: Color(0xFFFFB703),
           ),
-          const SlugDeformer.wave(
-            amplitude: 14.0,
-            wavelength: 220.0,
-            phase: 0.7,
-            angleRadians: 0.18,
-          ),
-        ];
+        ]),
+        layoutClusterCount: 5,
+      );
+      expect(s1.baseCluster, equals(0));
+      expect(s1.clusterCount, equals(10));
+      expect(s2.baseCluster, equals(10));
+      expect(s2.clusterCount, equals(1));
+      expect(table.totalClusters, equals(11));
+      expect(table.isActive, isTrue);
+    });
 
-        for (final deformer in deformers) {
-          final projected = SlugSurfaceHitMapper.projectToWidget(
-            localPos: localPt,
-            logicalSize: size,
-            deformer: deformer,
-          );
-          final recovered = SlugSurfaceHitMapper.unprojectToLayout(
-            pointerLocal: projected,
-            logicalSize: size,
-            deformer: deformer,
-            contentOffset: contentOffset,
-          );
-          expect(
-            (recovered - sampleLayoutPt).distance,
-            lessThan(0.05),
-            reason: 'Unproject round-trip failed for $deformer',
-          );
-        }
-      },
-    );
+    test('SlugSurfaceHitMapper round-trips projectToWidget / unprojectToLayout '
+        'across flat, planar3D, curvedPanel, and wave deformers', () {
+      const size = Size(600, 320);
+      const contentOffset = Offset(48, 36);
+      const sampleLayoutPt = Offset(185.5, 74.25);
+      final localPt = sampleLayoutPt + contentOffset;
+
+      final planarMatrix = Matrix4.identity()
+        ..translateByDouble(300.0, 160.0, 0.0, 1.0)
+        ..setEntry(3, 2, 0.0012)
+        ..rotateY(0.36)
+        ..rotateX(-0.15)
+        ..translateByDouble(-300.0, -160.0, 0.0, 1.0);
+
+      final deformers = <SlugDeformer>[
+        const SlugDeformer.flat(),
+        SlugDeformer.planar3D(transform: planarMatrix),
+        const SlugDeformer.curvedPanel(
+          radius: 340.0,
+          arcRadians: 0.95,
+          verticalCurvature: 0.16,
+        ),
+        const SlugDeformer.wave(
+          amplitude: 14.0,
+          wavelength: 220.0,
+          phase: 0.7,
+          angleRadians: 0.18,
+        ),
+      ];
+
+      for (final deformer in deformers) {
+        final projected = SlugSurfaceHitMapper.projectToWidget(
+          localPos: localPt,
+          logicalSize: size,
+          deformer: deformer,
+        );
+        final recovered = SlugSurfaceHitMapper.unprojectToLayout(
+          pointerLocal: projected,
+          logicalSize: size,
+          deformer: deformer,
+          contentOffset: contentOffset,
+        );
+        expect(
+          (recovered - sampleLayoutPt).distance,
+          lessThan(0.05),
+          reason: 'Unproject round-trip failed for $deformer',
+        );
+      }
+    });
   });
 
   group('Step 4 Motion Zero-Rebuild & Degenerate Safety', () {
@@ -416,10 +410,7 @@ void main() {
         expect(telemetry.latest!.renderPath, equals(SlugRenderPath.liveVector));
 
         // aggressiveCache retains even a stationary 3D curved deformer!
-        const curved = SlugDeformer.curvedPanel(
-          radius: 320.0,
-          arcRadians: 0.7,
-        );
+        const curved = SlugDeformer.curvedPanel(radius: 320.0, arcRadians: 0.7);
         await tester.pumpWidget(
           buildTree(deformer: curved, tuning: SlugTuning.aggressiveCache),
         );
@@ -435,14 +426,10 @@ void main() {
         expect(telemetry.latest!.drawCallCount, equals(0));
 
         // alwaysLiveVector never retains snapshots.
-        await tester.pumpWidget(
-          buildTree(tuning: SlugTuning.alwaysLiveVector),
-        );
+        await tester.pumpWidget(buildTree(tuning: SlugTuning.alwaysLiveVector));
         expect(telemetry.latest!.renderPath, equals(SlugRenderPath.liveVector));
         expect(engine.retainedSnapshotCount, equals(0));
-        await tester.pumpWidget(
-          buildTree(tuning: SlugTuning.alwaysLiveVector),
-        );
+        await tester.pumpWidget(buildTree(tuning: SlugTuning.alwaysLiveVector));
         expect(telemetry.latest!.renderPath, equals(SlugRenderPath.liveVector));
         expect(engine.retainedSnapshotCount, equals(0));
       },
@@ -674,142 +661,141 @@ void main() {
       },
     );
 
-    testWidgets(
-      'tapping 1st, 2nd, and 3rd third of "ffi" on SlugText reports '
-      'ligatureComponentIndex 0, 1, 2 and exact UTF-16 caret offsets (both '
-      'flat and planar3D inverse-homography)',
-      (tester) async {
-        tester.view.physicalSize = const Size(520, 260);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
+    testWidgets('tapping 1st, 2nd, and 3rd third of "ffi" on SlugText reports '
+        'ligatureComponentIndex 0, 1, 2 and exact UTF-16 caret offsets (both '
+        'flat and planar3D inverse-homography)', (tester) async {
+      tester.view.physicalSize = const Size(520, 260);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-        final ebBytes = await tester.runAsync(
-          () => loadSlugTestFontBytes('EBGaramond.ttf'),
-        );
-        final eb = await tester.runAsync(
-          () => SlugFontFace.loadFromBytes(ebBytes!),
-        );
-        final engine = await tester.runAsync(() => SlugEngine.create());
-        addTearDown(() {
-          engine!.dispose();
-          eb!.dispose();
-        });
+      final ebBytes = await tester.runAsync(
+        () => loadSlugTestFontBytes('EBGaramond.ttf'),
+      );
+      final eb = await tester.runAsync(
+        () => SlugFontFace.loadFromBytes(ebBytes!),
+      );
+      final engine = await tester.runAsync(() => SlugEngine.create());
+      addTearDown(() {
+        engine!.dispose();
+        eb!.dispose();
+      });
 
-        const sample = 'office';
-        const fontSize = 56.0;
-        final refLayout = SlugTextLayout.layout(
-          text: sample,
-          fontChain: SlugFontChain.single(eb!),
-          fontSize: fontSize,
-        );
-        // Find the 'ffi' ligature cluster (utf16Start=1, utf16End=4, 3 components).
-        final ffiCluster = refLayout.clusters.firstWhere(
-          (c) => c.ligatureComponentCount == 3,
-        );
-        expect(ffiCluster.utf16Start, equals(1));
-        expect(ffiCluster.utf16End, equals(4));
+      const sample = 'office';
+      const fontSize = 56.0;
+      final refLayout = SlugTextLayout.layout(
+        text: sample,
+        fontChain: SlugFontChain.single(eb!),
+        fontSize: fontSize,
+      );
+      // Find the 'ffi' ligature cluster (utf16Start=1, utf16End=4, 3 components).
+      final ffiCluster = refLayout.clusters.firstWhere(
+        (c) => c.ligatureComponentCount == 3,
+      );
+      expect(ffiCluster.utf16Start, equals(1));
+      expect(ffiCluster.utf16End, equals(4));
 
-        final taps = <SlugHitTestResult>[];
-        const flatKey = Key('flat_hit_test_slug');
+      final taps = <SlugHitTestResult>[];
+      const flatKey = Key('flat_hit_test_slug');
 
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Align(
-              alignment: Alignment.topLeft,
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SlugText(
+              sample,
+              key: flatKey,
+              engine: engine,
+              style: SlugTextStyle(font: eb, fontSize: fontSize),
+              onTapDown: taps.add,
+            ),
+          ),
+        ),
+      );
+
+      final widgetOrigin = tester.getTopLeft(find.byKey(flatKey));
+      final midY = widgetOrigin.dy + 0.5 * (ffiCluster.minY + ffiCluster.maxY);
+      final thirdW = ffiCluster.width / 3.0;
+
+      // Tap inside the leading half of each of the 3 thirds of 'ffi' so
+      // caret offsets land cleanly on 1 ('f'), 2 ('f'), 3 ('i').
+      for (var comp = 0; comp < 3; comp++) {
+        final tapX = widgetOrigin.dx + ffiCluster.minX + (comp + 0.25) * thirdW;
+        await tester.tapAt(Offset(tapX, midY));
+        await tester.pump();
+        expect(taps.last.ligatureComponentIndex, equals(comp));
+        expect(
+          taps.last.caret.utf16Offset,
+          equals(ffiCluster.utf16Start + comp),
+        );
+        expect(taps.last.isInsideGlyphBounds, isTrue);
+      }
+
+      // Also tap the trailing half of the 3rd third -> caret offset 4 ('c').
+      await tester.tapAt(
+        Offset(widgetOrigin.dx + ffiCluster.minX + 2.80 * thirdW, midY),
+      );
+      await tester.pump();
+      expect(taps.last.ligatureComponentIndex, equals(2));
+      expect(taps.last.caret.utf16Offset, equals(4));
+
+      // Verify planar3D inverse-homography hit-testing inside the 3 thirds of 'ffi'.
+      const surfaceSize = Size(480, 180);
+      const contentOffset = Offset(64, 42);
+      final tiltMatrix = Matrix4.identity()
+        ..translateByDouble(240.0, 90.0, 0.0, 1.0)
+        ..setEntry(3, 2, 0.0011)
+        ..rotateY(0.32)
+        ..rotateX(-0.12)
+        ..translateByDouble(-240.0, -90.0, 0.0, 1.0);
+      final planarDeformer = SlugDeformer.planar3D(transform: tiltMatrix);
+
+      final planarTaps = <SlugHitTestResult>[];
+      const planarKey = Key('planar3d_hit_test_slug');
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: surfaceSize.width,
+              height: surfaceSize.height,
               child: SlugText(
                 sample,
-                key: flatKey,
+                key: planarKey,
                 engine: engine,
+                deformer: planarDeformer,
+                contentOffset: contentOffset,
                 style: SlugTextStyle(font: eb, fontSize: fontSize),
-                onTapDown: taps.add,
+                onTapDown: planarTaps.add,
               ),
             ),
           ),
+        ),
+      );
+
+      final planarOrigin = tester.getTopLeft(find.byKey(planarKey));
+      final layoutMidY = 0.5 * (ffiCluster.minY + ffiCluster.maxY);
+
+      for (var comp = 0; comp < 3; comp++) {
+        final localLayoutPt = Offset(
+          ffiCluster.minX + (comp + 0.25) * thirdW,
+          layoutMidY,
         );
-
-        final widgetOrigin = tester.getTopLeft(find.byKey(flatKey));
-        final midY =
-            widgetOrigin.dy + 0.5 * (ffiCluster.minY + ffiCluster.maxY);
-        final thirdW = ffiCluster.width / 3.0;
-
-        // Tap inside the leading half of each of the 3 thirds of 'ffi' so
-        // caret offsets land cleanly on 1 ('f'), 2 ('f'), 3 ('i').
-        for (var comp = 0; comp < 3; comp++) {
-          final tapX = widgetOrigin.dx + ffiCluster.minX + (comp + 0.25) * thirdW;
-          await tester.tapAt(Offset(tapX, midY));
-          await tester.pump();
-          expect(taps.last.ligatureComponentIndex, equals(comp));
-          expect(taps.last.caret.utf16Offset, equals(ffiCluster.utf16Start + comp));
-          expect(taps.last.isInsideGlyphBounds, isTrue);
-        }
-
-        // Also tap the trailing half of the 3rd third -> caret offset 4 ('c').
-        await tester.tapAt(
-          Offset(widgetOrigin.dx + ffiCluster.minX + 2.80 * thirdW, midY),
+        final projected = SlugSurfaceHitMapper.projectToWidget(
+          localPos: localLayoutPt + contentOffset,
+          logicalSize: surfaceSize,
+          deformer: planarDeformer,
         );
+        await tester.tapAt(planarOrigin + projected);
         await tester.pump();
-        expect(taps.last.ligatureComponentIndex, equals(2));
-        expect(taps.last.caret.utf16Offset, equals(4));
-
-        // Verify planar3D inverse-homography hit-testing inside the 3 thirds of 'ffi'.
-        const surfaceSize = Size(480, 180);
-        const contentOffset = Offset(64, 42);
-        final tiltMatrix = Matrix4.identity()
-          ..translateByDouble(240.0, 90.0, 0.0, 1.0)
-          ..setEntry(3, 2, 0.0011)
-          ..rotateY(0.32)
-          ..rotateX(-0.12)
-          ..translateByDouble(-240.0, -90.0, 0.0, 1.0);
-        final planarDeformer = SlugDeformer.planar3D(transform: tiltMatrix);
-
-        final planarTaps = <SlugHitTestResult>[];
-        const planarKey = Key('planar3d_hit_test_slug');
-
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: surfaceSize.width,
-                height: surfaceSize.height,
-                child: SlugText(
-                  sample,
-                  key: planarKey,
-                  engine: engine,
-                  deformer: planarDeformer,
-                  contentOffset: contentOffset,
-                  style: SlugTextStyle(font: eb, fontSize: fontSize),
-                  onTapDown: planarTaps.add,
-                ),
-              ),
-            ),
-          ),
+        expect(planarTaps.last.ligatureComponentIndex, equals(comp));
+        expect(
+          planarTaps.last.caret.utf16Offset,
+          equals(ffiCluster.utf16Start + comp),
         );
-
-        final planarOrigin = tester.getTopLeft(find.byKey(planarKey));
-        final layoutMidY = 0.5 * (ffiCluster.minY + ffiCluster.maxY);
-
-        for (var comp = 0; comp < 3; comp++) {
-          final localLayoutPt = Offset(
-            ffiCluster.minX + (comp + 0.25) * thirdW,
-            layoutMidY,
-          );
-          final projected = SlugSurfaceHitMapper.projectToWidget(
-            localPos: localLayoutPt + contentOffset,
-            logicalSize: surfaceSize,
-            deformer: planarDeformer,
-          );
-          await tester.tapAt(planarOrigin + projected);
-          await tester.pump();
-          expect(planarTaps.last.ligatureComponentIndex, equals(comp));
-          expect(
-            planarTaps.last.caret.utf16Offset,
-            equals(ffiCluster.utf16Start + comp),
-          );
-        }
-      },
-    );
+      }
+    });
   });
 }

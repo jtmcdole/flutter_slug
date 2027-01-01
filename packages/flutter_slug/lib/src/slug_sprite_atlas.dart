@@ -604,7 +604,12 @@ final class SlugSpriteAtlas {
 
     (double, double, double, double) premul(SlugColorStop s) {
       final a = (s.color.a / 255.0) * s.alpha;
-      return ((s.color.r / 255.0) * a, (s.color.g / 255.0) * a, (s.color.b / 255.0) * a, a);
+      return (
+        (s.color.r / 255.0) * a,
+        (s.color.g / 255.0) * a,
+        (s.color.b / 255.0) * a,
+        a,
+      );
     }
 
     if (mappedT <= sorted.first.offset) return premul(sorted.first);
@@ -613,7 +618,9 @@ final class SlugSpriteAtlas {
         final s0 = sorted[i - 1];
         final s1 = sorted[i];
         final seg = s1.offset - s0.offset;
-        final f = seg > 1e-6 ? ((mappedT - s0.offset) / seg).clamp(0.0, 1.0) : 1.0;
+        final f = seg > 1e-6
+            ? ((mappedT - s0.offset) / seg).clamp(0.0, 1.0)
+            : 1.0;
         final p0 = premul(s0);
         final p1 = premul(s1);
         return (
@@ -653,10 +660,20 @@ final class SlugSpriteAtlas {
     switch (mode) {
       case .srcOver:
         final invSa = 1.0 - sa;
-        return (sr + dr * invSa, sg + dg * invSa, sb + db * invSa, sa + da * invSa);
+        return (
+          sr + dr * invSa,
+          sg + dg * invSa,
+          sb + db * invSa,
+          sa + da * invSa,
+        );
       case .destOver:
         final invDa = 1.0 - da;
-        return (dr + sr * invDa, dg + sg * invDa, db + sb * invDa, da + sa * invDa);
+        return (
+          dr + sr * invDa,
+          dg + sg * invDa,
+          db + sb * invDa,
+          da + sa * invDa,
+        );
       case .srcIn:
         return (sr * da, sg * da, sb * da, sa * da);
       case .srcOut:
@@ -664,7 +681,12 @@ final class SlugSpriteAtlas {
         return (sr * invDa, sg * invDa, sb * invDa, sa * invDa);
       case .srcAtop:
         final invSa = 1.0 - sa;
-        return (sr * da + dr * invSa, sg * da + dg * invSa, sb * da + db * invSa, da);
+        return (
+          sr * da + dr * invSa,
+          sg * da + dg * invSa,
+          sb * da + db * invSa,
+          da,
+        );
       case .plus:
         return (
           math.min(1.0, sr + dr),
@@ -687,7 +709,8 @@ final class SlugSpriteAtlas {
         double blendChannel(double cs, double cd) => switch (mode) {
           .multiply => cs * cd,
           .screen => cs + cd - cs * cd,
-          .overlay => cd <= 0.5 ? (2.0 * cs * cd) : (1.0 - 2.0 * (1.0 - cs) * (1.0 - cd)),
+          .overlay =>
+            cd <= 0.5 ? (2.0 * cs * cd) : (1.0 - 2.0 * (1.0 - cs) * (1.0 - cd)),
           .darken => math.min(cs, cd),
           .lighten => math.max(cs, cd),
           _ => cs,

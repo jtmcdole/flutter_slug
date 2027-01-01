@@ -1138,7 +1138,8 @@ final class SlugParagraphLayout implements SlugTextLayout {
     return switch (textAlign) {
       .start || .justify => isRtl ? math.max(0.0, alignWidth - indent) : indent,
       .end => isRtl ? 0.0 : alignWidth,
-      .center => (isRtl ? 0.0 : indent) + math.max(0.0, alignWidth - indent) * 0.5,
+      .center =>
+        (isRtl ? 0.0 : indent) + math.max(0.0, alignWidth - indent) * 0.5,
     };
   }
 
@@ -1624,9 +1625,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
       if (rawCarets.length == componentCount - 1) {
         final scaled = [for (final c in rawCarets) c * fontSize];
         if (_areValidInternalCarets(scaled, advance, isRtl: isRtl)) {
-          return isRtl
-              ? [advance, ...scaled, 0.0]
-              : [0.0, ...scaled, advance];
+          return isRtl ? [advance, ...scaled, 0.0] : [0.0, ...scaled, advance];
         }
       }
     }

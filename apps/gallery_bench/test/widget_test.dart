@@ -76,7 +76,8 @@ void main() {
       await _tapKey(tester, 'studio_tab_1');
       expect(find.byKey(const Key('tabletop_card_serif')), findsOneWidget);
       await _tapKey(tester, 'tabletop_cache_status_toggle');
-      await tester.pump(); // Second frame promotes resting cards to retainedCache.
+      await tester
+          .pump(); // Second frame promotes resting cards to retainedCache.
       await _tapKey(tester, 'tabletop_demo_tilt_toggle');
       await _tapKey(tester, 'tabletop_demo_tilt_toggle');
       await _tapKey(tester, 'tabletop_cache_status_toggle');
@@ -119,7 +120,10 @@ void main() {
             break;
           }
         }
-        expect(find.byKey(const Key('benchmark_report_header')), findsOneWidget);
+        expect(
+          find.byKey(const Key('benchmark_report_header')),
+          findsOneWidget,
+        );
         expect(find.textContaining('24 frames'), findsOneWidget);
         expect(find.text('cpuEncodeMs'), findsOneWidget);
         expect(find.text('gpuTimeMs'), findsOneWidget);
@@ -198,7 +202,9 @@ void main() {
       expect(twemojiText, contains('Version 2.0, January 2004'));
       expect(
         twemojiText,
-        contains('Creative Commons Attribution 4.0 International Public License'),
+        contains(
+          'Creative Commons Attribution 4.0 International Public License',
+        ),
       );
 
       final harfbuzzText =

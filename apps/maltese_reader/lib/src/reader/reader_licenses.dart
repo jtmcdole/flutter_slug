@@ -22,18 +22,18 @@ Stream<LicenseEntry> _loadReaderLicenses() async* {
   final oflText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.ofl11),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['EB Garamond', 'Fira Code', 'Noto Color Emoji'],
-    oflText,
-  );
+  yield LicenseEntryWithLineBreaks(const [
+    'EB Garamond',
+    'Fira Code',
+    'Noto Color Emoji',
+  ], oflText);
 
   final harfbuzzText = await rootBundle.loadString(
     SlugTestLicenses.assetPath(SlugTestLicenses.mitHarfBuzz),
   );
-  yield LicenseEntryWithLineBreaks(
-    const ['HarfBuzz (harfbuzz.wasm)'],
-    harfbuzzText,
-  );
+  yield LicenseEntryWithLineBreaks(const [
+    'HarfBuzz (harfbuzz.wasm)',
+  ], harfbuzzText);
 
   yield const LicenseEntryWithLineBreaks(
     ['The Maltese Falcon (1930 US Public Domain)'],

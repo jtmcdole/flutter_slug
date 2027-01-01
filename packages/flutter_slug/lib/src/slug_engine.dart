@@ -98,10 +98,8 @@ final class SlugEngine {
   SlugAtlasDelta ensureLayoutBaked(
     SlugParagraphLayout layout, {
     int colorPaletteIndex = 0,
-  }) => _backend.ensureLayoutBaked(
-    layout,
-    colorPaletteIndex: colorPaletteIndex,
-  );
+  }) =>
+      _backend.ensureLayoutBaked(layout, colorPaletteIndex: colorPaletteIndex);
 
   /// Renders a single Slug typography layer into the next color-ring slot (or
   /// a ring-isolated snapshot texture when [isolateOutput] is `true`) and

@@ -33,10 +33,7 @@ final class GalleryBenchApp extends StatelessWidget {
   ///
   /// Set [benchmarkFrameCount] to a smaller value in widget tests (default
   /// `600` for interactive production sweeps).
-  const GalleryBenchApp({
-    this.benchmarkFrameCount = 600,
-    super.key,
-  });
+  const GalleryBenchApp({this.benchmarkFrameCount = 600, super.key});
 
   /// Frame count executed by the automated benchmark sweep button.
   final int benchmarkFrameCount;
@@ -63,10 +60,7 @@ final class GalleryBenchApp extends StatelessWidget {
 /// live [SlugTelemetryController], and global diagnostic/benchmark controls.
 final class GalleryStudioScreen extends StatefulWidget {
   /// Creates the main studio screen.
-  const GalleryStudioScreen({
-    this.benchmarkFrameCount = 600,
-    super.key,
-  });
+  const GalleryStudioScreen({this.benchmarkFrameCount = 600, super.key});
 
   /// Frame count executed by the automated benchmark sweep.
   final int benchmarkFrameCount;
@@ -423,7 +417,10 @@ final class _GalleryStudioScreenState extends State<GalleryStudioScreen>
                     _startBenchmarkSweep();
                   }
                 : null,
-            icon: Icon(isBenchRunning ? Icons.hourglass_top : Icons.speed, size: 16),
+            icon: Icon(
+              isBenchRunning ? Icons.hourglass_top : Icons.speed,
+              size: 16,
+            ),
             label: Text(
               isBenchRunning
                   ? 'Sweeping ${_benchmarkProgress?.completedFrames ?? 0}/${widget.benchmarkFrameCount}...'

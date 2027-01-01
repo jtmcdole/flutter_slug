@@ -40,7 +40,8 @@ List<SystemFontCandidate> discoverSystemFontsImpl() {
 
   return [
     for (final (label, path) in candidates)
-      if (File(path).existsSync()) SystemFontCandidate(label: label, path: path),
+      if (File(path).existsSync())
+        SystemFontCandidate(label: label, path: path),
   ];
 }
 

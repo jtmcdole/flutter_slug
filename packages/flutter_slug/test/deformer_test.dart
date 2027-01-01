@@ -157,93 +157,115 @@ void main() {
       expect(cascade, isA<SlugCascadeGlyphMotion>());
     });
 
-    test('value equality, hashCode, toString, and validation across deformers and motion', () {
-      // Flat
-      const flatA = SlugFlatDeformer();
-      const flatB = SlugDeformer.flat();
-      expect(flatA, equals(flatB));
-      expect(flatA.hashCode, equals(flatB.hashCode));
-      expect(flatA.toString(), contains('SlugFlatDeformer'));
+    test(
+      'value equality, hashCode, toString, and validation across deformers and motion',
+      () {
+        // Flat
+        const flatA = SlugFlatDeformer();
+        const flatB = SlugDeformer.flat();
+        expect(flatA, equals(flatB));
+        expect(flatA.hashCode, equals(flatB.hashCode));
+        expect(flatA.toString(), contains('SlugFlatDeformer'));
 
-      // Planar3D
-      final mA = Matrix4.identity()..translateByDouble(1.0, 2.0, 0.0, 1.0);
-      final mB = Matrix4.identity()..translateByDouble(1.0, 2.0, 0.0, 1.0);
-      final mDiff = Matrix4.identity()..translateByDouble(5.0, 2.0, 0.0, 1.0);
-      final pA = SlugPlanar3DDeformer(transform: mA, specularIntensity: 0.2);
-      final pB = SlugPlanar3DDeformer(transform: mB, specularIntensity: 0.2);
-      final pDiff = SlugPlanar3DDeformer(transform: mDiff, specularIntensity: 0.2);
-      expect(pA, equals(pB));
-      expect(pA.hashCode, equals(pB.hashCode));
-      expect(pA, isNot(equals(pDiff)));
-      expect(pA.toString(), contains('SlugPlanar3DDeformer'));
-      final badMat = Matrix4.identity()..setEntry(0, 0, double.nan);
-      expect(
-        () => SlugPlanar3DDeformer(transform: badMat),
-        throwsArgumentError,
-      );
+        // Planar3D
+        final mA = Matrix4.identity()..translateByDouble(1.0, 2.0, 0.0, 1.0);
+        final mB = Matrix4.identity()..translateByDouble(1.0, 2.0, 0.0, 1.0);
+        final mDiff = Matrix4.identity()..translateByDouble(5.0, 2.0, 0.0, 1.0);
+        final pA = SlugPlanar3DDeformer(transform: mA, specularIntensity: 0.2);
+        final pB = SlugPlanar3DDeformer(transform: mB, specularIntensity: 0.2);
+        final pDiff = SlugPlanar3DDeformer(
+          transform: mDiff,
+          specularIntensity: 0.2,
+        );
+        expect(pA, equals(pB));
+        expect(pA.hashCode, equals(pB.hashCode));
+        expect(pA, isNot(equals(pDiff)));
+        expect(pA.toString(), contains('SlugPlanar3DDeformer'));
+        final badMat = Matrix4.identity()..setEntry(0, 0, double.nan);
+        expect(
+          () => SlugPlanar3DDeformer(transform: badMat),
+          throwsArgumentError,
+        );
 
-      // CylinderFold
-      final cA = SlugDeformer.pageTurn(progress: 0.4, radius: 48.0, tiltDegrees: 10.0);
-      final cB = SlugDeformer.pageTurn(progress: 0.4, radius: 48.0, tiltDegrees: 10.0);
-      expect(cA, equals(cB));
-      expect(cA.hashCode, equals(cB.hashCode));
-      expect(cA.toString(), contains('SlugCylinderFoldDeformer'));
-      expect(() => SlugDeformer.pageTurn(progress: 1.5), throwsArgumentError);
-      expect(() => SlugDeformer.pageTurn(progress: 0.5, radius: 0.0), throwsArgumentError);
-      expect(
-        () => SlugDeformer.pageTurn(progress: 0.5, tiltDegrees: double.nan),
-        throwsArgumentError,
-      );
+        // CylinderFold
+        final cA = SlugDeformer.pageTurn(
+          progress: 0.4,
+          radius: 48.0,
+          tiltDegrees: 10.0,
+        );
+        final cB = SlugDeformer.pageTurn(
+          progress: 0.4,
+          radius: 48.0,
+          tiltDegrees: 10.0,
+        );
+        expect(cA, equals(cB));
+        expect(cA.hashCode, equals(cB.hashCode));
+        expect(cA.toString(), contains('SlugCylinderFoldDeformer'));
+        expect(() => SlugDeformer.pageTurn(progress: 1.5), throwsArgumentError);
+        expect(
+          () => SlugDeformer.pageTurn(progress: 0.5, radius: 0.0),
+          throwsArgumentError,
+        );
+        expect(
+          () => SlugDeformer.pageTurn(progress: 0.5, tiltDegrees: double.nan),
+          throwsArgumentError,
+        );
 
-      // CurvedPanel & Wave
-      const curA = SlugCurvedSurfaceDeformer(radius: 300.0, arcRadians: 0.8);
-      const curB = SlugDeformer.curvedPanel(radius: 300.0, arcRadians: 0.8);
-      expect(curA, equals(curB));
-      expect(curA.hashCode, equals(curB.hashCode));
-      expect(curA.toString(), contains('SlugCurvedSurfaceDeformer'));
+        // CurvedPanel & Wave
+        const curA = SlugCurvedSurfaceDeformer(radius: 300.0, arcRadians: 0.8);
+        const curB = SlugDeformer.curvedPanel(radius: 300.0, arcRadians: 0.8);
+        expect(curA, equals(curB));
+        expect(curA.hashCode, equals(curB.hashCode));
+        expect(curA.toString(), contains('SlugCurvedSurfaceDeformer'));
 
-      const wavA = SlugWaveRibbonDeformer(amplitude: 10.0, wavelength: 200.0);
-      const wavB = SlugDeformer.wave(amplitude: 10.0, wavelength: 200.0);
-      expect(wavA, equals(wavB));
-      expect(wavA.hashCode, equals(wavB.hashCode));
-      expect(wavA.toString(), contains('SlugWaveRibbonDeformer'));
+        const wavA = SlugWaveRibbonDeformer(amplitude: 10.0, wavelength: 200.0);
+        const wavB = SlugDeformer.wave(amplitude: 10.0, wavelength: 200.0);
+        expect(wavA, equals(wavB));
+        expect(wavA.hashCode, equals(wavB.hashCode));
+        expect(wavA.toString(), contains('SlugWaveRibbonDeformer'));
 
-      // Motion equality, hashCode, toString
-      const t1 = SlugClusterTransform(
-        translation: Offset(2, -4),
-        scale: 1.2,
-        rotationRadians: 0.1,
-        opacity: 0.8,
-      );
-      const t2 = SlugClusterTransform(
-        translation: Offset(2, -4),
-        scale: 1.2,
-        rotationRadians: 0.1,
-        opacity: 0.8,
-      );
-      expect(t1, equals(t2));
-      expect(t1.hashCode, equals(t2.hashCode));
-      expect(t1.toString(), contains('SlugClusterTransform'));
+        // Motion equality, hashCode, toString
+        const t1 = SlugClusterTransform(
+          translation: Offset(2, -4),
+          scale: 1.2,
+          rotationRadians: 0.1,
+          opacity: 0.8,
+        );
+        const t2 = SlugClusterTransform(
+          translation: Offset(2, -4),
+          scale: 1.2,
+          rotationRadians: 0.1,
+          opacity: 0.8,
+        );
+        expect(t1, equals(t2));
+        expect(t1.hashCode, equals(t2.hashCode));
+        expect(t1.toString(), contains('SlugClusterTransform'));
 
-      const staticA = SlugGlyphMotionModifier.none();
-      const staticB = SlugStaticGlyphMotion();
-      expect(staticA, equals(staticB));
-      expect(staticA.hashCode, equals(staticB.hashCode));
-      expect(staticA.toString(), contains('SlugStaticGlyphMotion'));
+        const staticA = SlugGlyphMotionModifier.none();
+        const staticB = SlugStaticGlyphMotion();
+        expect(staticA, equals(staticB));
+        expect(staticA.hashCode, equals(staticB.hashCode));
+        expect(staticA.toString(), contains('SlugStaticGlyphMotion'));
 
-      final cmA = SlugGlyphMotionModifier.clusters(const [t1]);
-      final cmB = SlugGlyphMotionModifier.clusters(const [t2]);
-      final cmDiff = SlugGlyphMotionModifier.clusters(const [SlugClusterTransform.identity]);
-      expect(cmA, equals(cmB));
-      expect(cmA.hashCode, equals(cmB.hashCode));
-      expect(cmA, isNot(equals(cmDiff)));
-      expect(cmA.toString(), contains('SlugClusterTransformMotion'));
+        final cmA = SlugGlyphMotionModifier.clusters(const [t1]);
+        final cmB = SlugGlyphMotionModifier.clusters(const [t2]);
+        final cmDiff = SlugGlyphMotionModifier.clusters(const [
+          SlugClusterTransform.identity,
+        ]);
+        expect(cmA, equals(cmB));
+        expect(cmA.hashCode, equals(cmB.hashCode));
+        expect(cmA, isNot(equals(cmDiff)));
+        expect(cmA.toString(), contains('SlugClusterTransformMotion'));
 
-      const casA = SlugGlyphMotionModifier.cascade(progress: 0.4, stagger: 0.05);
-      const casB = SlugCascadeGlyphMotion(progress: 0.4, stagger: 0.05);
-      expect(casA, equals(casB));
-      expect(casA.hashCode, equals(casB.hashCode));
-      expect(casA.toString(), contains('SlugCascadeGlyphMotion'));
-    });
+        const casA = SlugGlyphMotionModifier.cascade(
+          progress: 0.4,
+          stagger: 0.05,
+        );
+        const casB = SlugCascadeGlyphMotion(progress: 0.4, stagger: 0.05);
+        expect(casA, equals(casB));
+        expect(casA.hashCode, equals(casB.hashCode));
+        expect(casA.toString(), contains('SlugCascadeGlyphMotion'));
+      },
+    );
   });
 }

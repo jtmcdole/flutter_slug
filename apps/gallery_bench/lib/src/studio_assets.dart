@@ -131,9 +131,7 @@ final class StudioFontBundle {
     final firaMedium = fira.withVariations(const [
       SlugFontVariation.weight(500),
     ]);
-    final firaBold = fira.withVariations(const [
-      SlugFontVariation.weight(700),
-    ]);
+    final firaBold = fira.withVariations(const [SlugFontVariation.weight(700)]);
 
     return StudioFontBundle._(
       ebGaramond: eb,

@@ -722,10 +722,7 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
           );
         } else {
           layers.add(
-            SlugColorLayer(
-              glyphKey: layerKey,
-              color: palette[raw.color_index],
-            ),
+            SlugColorLayer(glyphKey: layerKey, color: palette[raw.color_index]),
           );
         }
       }
@@ -808,7 +805,9 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
         if (dataPtr == ffi.nullptr || length == 0) {
           return null;
         }
-        return Uint8List.fromList(dataPtr.cast<ffi.Uint8>().asTypedList(length));
+        return Uint8List.fromList(
+          dataPtr.cast<ffi.Uint8>().asTypedList(length),
+        );
       });
       if (bytes == null) {
         return null;
@@ -982,10 +981,8 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
     int isForeground,
     int color,
     ffi.Pointer<ffi.Void> _,
-  ) => _activePaint?.paintColor(
-    isForeground: isForeground != 0,
-    hbColor: color,
-  );
+  ) =>
+      _activePaint?.paintColor(isForeground: isForeground != 0, hbColor: color);
 
   void _onLinearGradient(
     ffi.Pointer<hb_paint_funcs_t> _,
@@ -1009,7 +1006,9 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
       x2: x2,
       y2: y2,
       stops: _readColorStops(colorLine),
-      extend: gradientExtendFromHbInt(hb_color_line_get_extend(colorLine).value),
+      extend: gradientExtendFromHbInt(
+        hb_color_line_get_extend(colorLine).value,
+      ),
     );
   }
 
@@ -1035,7 +1034,9 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
       y1: y1,
       r1: r1,
       stops: _readColorStops(colorLine),
-      extend: gradientExtendFromHbInt(hb_color_line_get_extend(colorLine).value),
+      extend: gradientExtendFromHbInt(
+        hb_color_line_get_extend(colorLine).value,
+      ),
     );
   }
 
@@ -1057,7 +1058,9 @@ final class _SlugHarfBuzzIoFace implements SlugLigatureCaretFace {
       startAngleRadians: startAngle,
       endAngleRadians: endAngle,
       stops: _readColorStops(colorLine),
-      extend: gradientExtendFromHbInt(hb_color_line_get_extend(colorLine).value),
+      extend: gradientExtendFromHbInt(
+        hb_color_line_get_extend(colorLine).value,
+      ),
     );
   }
 

@@ -113,97 +113,90 @@ void main() {
       },
     );
 
-    test(
-      'grows curve and band texture rows cleanly across 4096-texel wraps and '
-      'reports exact dirty rows and resize flags',
-      () async {
-        final ebBytes = await loadTestFontBytes('EBGaramond.ttf');
-        final firaBytes = await loadTestFontBytes(
-          'FiraCode-VariableFont_wght.ttf',
-        );
-        final eb = await SlugFontFace.loadFromBytes(ebBytes);
-        final fira = await SlugFontFace.loadFromBytes(firaBytes);
-        final firaBold = fira.withVariations(const [
-          SlugFontVariation.weight(700),
-        ]);
-        addTearDown(() {
-          eb.dispose();
-          fira.dispose();
-          firaBold.dispose();
-        });
+    test('grows curve and band texture rows cleanly across 4096-texel wraps and '
+        'reports exact dirty rows and resize flags', () async {
+      final ebBytes = await loadTestFontBytes('EBGaramond.ttf');
+      final firaBytes = await loadTestFontBytes(
+        'FiraCode-VariableFont_wght.ttf',
+      );
+      final eb = await SlugFontFace.loadFromBytes(ebBytes);
+      final fira = await SlugFontFace.loadFromBytes(firaBytes);
+      final firaBold = fira.withVariations(const [
+        SlugFontVariation.weight(700),
+      ]);
+      addTearDown(() {
+        eb.dispose();
+        fira.dispose();
+        firaBold.dispose();
+      });
 
-        // Printable ASCII covers ~94 glyphs per face (~280 glyphs across 3 faces),
-        // guaranteed to cross multiple 4096-texel rows in both curve and band atlases.
-        final ascii = String.fromCharCodes([
-          for (var c = 33; c <= 126; c++) c,
-        ]);
-        final ebIds = [for (final g in eb.shape(ascii)) g.glyphId];
-        final firaIds = [for (final g in fira.shape(ascii)) g.glyphId];
-        final boldIds = [for (final g in firaBold.shape(ascii)) g.glyphId];
+      // Printable ASCII covers ~94 glyphs per face (~280 glyphs across 3 faces),
+      // guaranteed to cross multiple 4096-texel rows in both curve and band atlases.
+      final ascii = String.fromCharCodes([for (var c = 33; c <= 126; c++) c]);
+      final ebIds = [for (final g in eb.shape(ascii)) g.glyphId];
+      final firaIds = [for (final g in fira.shape(ascii)) g.glyphId];
+      final boldIds = [for (final g in firaBold.shape(ascii)) g.glyphId];
 
-        final acc = SlugAtlasAccumulator();
-        final d1 = acc.append(eb, ebIds);
-        final snap1 = acc.snapshot();
-        expect(d1.addedKeys, isNotEmpty);
-        expect(d1.startCurveRow, equals(0));
-        expect(d1.endCurveRow, equals(snap1.curveTexHeight));
-        expect(d1.startBandRow, equals(0));
-        expect(d1.endBandRow, equals(snap1.bandTexHeight));
+      final acc = SlugAtlasAccumulator();
+      final d1 = acc.append(eb, ebIds);
+      final snap1 = acc.snapshot();
+      expect(d1.addedKeys, isNotEmpty);
+      expect(d1.startCurveRow, equals(0));
+      expect(d1.endCurveRow, equals(snap1.curveTexHeight));
+      expect(d1.startBandRow, equals(0));
+      expect(d1.endBandRow, equals(snap1.bandTexHeight));
 
-        final prevCurveHeight = snap1.curveTexHeight;
-        final prevBandHeight = snap1.bandTexHeight;
+      final prevCurveHeight = snap1.curveTexHeight;
+      final prevBandHeight = snap1.bandTexHeight;
 
-        final d2 = acc.append(fira, firaIds);
-        final d3 = acc.append(firaBold, boldIds);
-        final snap3 = acc.snapshot();
+      final d2 = acc.append(fira, firaIds);
+      final d3 = acc.append(firaBold, boldIds);
+      final snap3 = acc.snapshot();
 
-        expect(snap3.curveTexHeight, greaterThan(1));
-        expect(snap3.bandTexHeight, greaterThan(1));
-        expect(
-          d1.curveTextureResized ||
-              d2.curveTextureResized ||
-              d3.curveTextureResized,
-          isTrue,
-        );
-        expect(
-          d1.bandTextureResized ||
-              d2.bandTextureResized ||
-              d3.bandTextureResized,
-          isTrue,
-        );
+      expect(snap3.curveTexHeight, greaterThan(1));
+      expect(snap3.bandTexHeight, greaterThan(1));
+      expect(
+        d1.curveTextureResized ||
+            d2.curveTextureResized ||
+            d3.curveTextureResized,
+        isTrue,
+      );
+      expect(
+        d1.bandTextureResized || d2.bandTextureResized || d3.bandTextureResized,
+        isTrue,
+      );
 
-        // Once the atlas has wrapped onto row >= 1, incremental appends must
-        // report startCurveRow / startBandRow >= 1 (not dirtying row 0).
-        if (prevCurveHeight > 1) {
-          expect(d2.startCurveRow, greaterThanOrEqualTo(prevCurveHeight - 1));
+      // Once the atlas has wrapped onto row >= 1, incremental appends must
+      // report startCurveRow / startBandRow >= 1 (not dirtying row 0).
+      if (prevCurveHeight > 1) {
+        expect(d2.startCurveRow, greaterThanOrEqualTo(prevCurveHeight - 1));
+      }
+      if (prevBandHeight > 1) {
+        expect(d2.startBandRow, greaterThanOrEqualTo(prevBandHeight - 1));
+      }
+
+      // Verify a glyph baked on a wrapped row (> 0) evaluates cleanly.
+      final lastKey = d3.addedKeys.last;
+      final lastEntry = snap3.glyphs[lastKey]!;
+      expect(lastEntry.bandOriginY, greaterThan(0));
+      final eval = SlugCpuEvaluator(snap3);
+      final grid = eval.rasterizeGlyph(lastEntry, width: 24, height: 24);
+      var maxCov = 0.0;
+      for (final row in grid) {
+        for (final v in row) {
+          if (v > maxCov) maxCov = v;
         }
-        if (prevBandHeight > 1) {
-          expect(d2.startBandRow, greaterThanOrEqualTo(prevBandHeight - 1));
-        }
+      }
+      expect(maxCov, greaterThan(0.85));
 
-        // Verify a glyph baked on a wrapped row (> 0) evaluates cleanly.
-        final lastKey = d3.addedKeys.last;
-        final lastEntry = snap3.glyphs[lastKey]!;
-        expect(lastEntry.bandOriginY, greaterThan(0));
-        final eval = SlugCpuEvaluator(snap3);
-        final grid = eval.rasterizeGlyph(lastEntry, width: 24, height: 24);
-        var maxCov = 0.0;
-        for (final row in grid) {
-          for (final v in row) {
-            if (v > maxCov) maxCov = v;
-          }
-        }
-        expect(maxCov, greaterThan(0.85));
-
-        // Verify SlugAtlasBaker.bakeMultiFace parity.
-        final multiAtlas = SlugAtlasBaker().bakeMultiFace([
-          (font: eb, glyphIds: ebIds),
-          (font: fira, glyphIds: firaIds),
-          (font: firaBold, glyphIds: boldIds),
-        ]);
-        expect(multiAtlas.glyphCount, equals(snap3.glyphCount));
-        expect(multiAtlas.totalCurves, equals(snap3.totalCurves));
-      },
-    );
+      // Verify SlugAtlasBaker.bakeMultiFace parity.
+      final multiAtlas = SlugAtlasBaker().bakeMultiFace([
+        (font: eb, glyphIds: ebIds),
+        (font: fira, glyphIds: firaIds),
+        (font: firaBold, glyphIds: boldIds),
+      ]);
+      expect(multiAtlas.glyphCount, equals(snap3.glyphCount));
+      expect(multiAtlas.totalCurves, equals(snap3.totalCurves));
+    });
   });
 }

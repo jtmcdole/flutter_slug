@@ -481,7 +481,11 @@ final class _HarfBuzzWasmRuntime {
   int _addTableFunction(JSFunction jsFunc, String sig) {
     List<int> ulebWithLen(List<int> data) {
       final n = data.length;
-      return [(n & 0x7F) | (n >= 0x80 ? 0x80 : 0), if (n >= 0x80) n >> 7, ...data];
+      return [
+        (n & 0x7F) | (n >= 0x80 ? 0x80 : 0),
+        if (n >= 0x80) n >> 7,
+        ...data,
+      ];
     }
 
     int typeCode(int charCode) => switch (charCode) {
@@ -544,34 +548,36 @@ final class _HarfBuzzWasmRuntime {
     );
     final quadTo = _addTableFunction(
       ((
-        int _,
-        int _,
-        int _,
-        double cx,
-        double cy,
-        double toX,
-        double toY,
-        int _,
-      ) {
-        activeOutline?.quadraticTo(cx, cy, toX, toY);
-      }).toJS,
+            int _,
+            int _,
+            int _,
+            double cx,
+            double cy,
+            double toX,
+            double toY,
+            int _,
+          ) {
+            activeOutline?.quadraticTo(cx, cy, toX, toY);
+          })
+          .toJS,
       'viiiffffi',
     );
     final cubicTo = _addTableFunction(
       ((
-        int _,
-        int _,
-        int _,
-        double c1x,
-        double c1y,
-        double c2x,
-        double c2y,
-        double toX,
-        double toY,
-        int _,
-      ) {
-        activeOutline?.cubicTo(c1x, c1y, c2x, c2y, toX, toY);
-      }).toJS,
+            int _,
+            int _,
+            int _,
+            double c1x,
+            double c1y,
+            double c2x,
+            double c2y,
+            double toX,
+            double toY,
+            int _,
+          ) {
+            activeOutline?.cubicTo(c1x, c1y, c2x, c2y, toX, toY);
+          })
+          .toJS,
       'viiiffffffi',
     );
     final closePath = _addTableFunction(
@@ -591,18 +597,19 @@ final class _HarfBuzzWasmRuntime {
   void _registerPaintFuncs() {
     final pushTransform = _addTableFunction(
       ((
-        int _,
-        int _,
-        double xx,
-        double yx,
-        double xy,
-        double yy,
-        double dx,
-        double dy,
-        int _,
-      ) {
-        activePaint?.pushTransform(xx, yx, xy, yy, dx, dy);
-      }).toJS,
+            int _,
+            int _,
+            double xx,
+            double yx,
+            double xy,
+            double yy,
+            double dx,
+            double dy,
+            int _,
+          ) {
+            activePaint?.pushTransform(xx, yx, xy, yy, dx, dy);
+          })
+          .toJS,
       'viiffffffi',
     );
     final popTransform = _addTableFunction(
@@ -644,88 +651,91 @@ final class _HarfBuzzWasmRuntime {
     );
     final linearGrad = _addTableFunction(
       ((
-        int _,
-        int _,
-        int colorLine,
-        double x0,
-        double y0,
-        double x1,
-        double y1,
-        double x2,
-        double y2,
-        int _,
-      ) {
-        final collector = activePaint;
-        if (collector == null) return;
-        collector.paintLinearGradient(
-          x0: x0,
-          y0: y0,
-          x1: x1,
-          y1: y1,
-          x2: x2,
-          y2: y2,
-          stops: _readColorStops(colorLine),
-          extend: gradientExtendFromHbInt(
-            exports.hb_color_line_get_extend(colorLine),
-          ),
-        );
-      }).toJS,
+            int _,
+            int _,
+            int colorLine,
+            double x0,
+            double y0,
+            double x1,
+            double y1,
+            double x2,
+            double y2,
+            int _,
+          ) {
+            final collector = activePaint;
+            if (collector == null) return;
+            collector.paintLinearGradient(
+              x0: x0,
+              y0: y0,
+              x1: x1,
+              y1: y1,
+              x2: x2,
+              y2: y2,
+              stops: _readColorStops(colorLine),
+              extend: gradientExtendFromHbInt(
+                exports.hb_color_line_get_extend(colorLine),
+              ),
+            );
+          })
+          .toJS,
       'viiiffffffi',
     );
     final radialGrad = _addTableFunction(
       ((
-        int _,
-        int _,
-        int colorLine,
-        double x0,
-        double y0,
-        double r0,
-        double x1,
-        double y1,
-        double r1,
-        int _,
-      ) {
-        final collector = activePaint;
-        if (collector == null) return;
-        collector.paintRadialGradient(
-          x0: x0,
-          y0: y0,
-          r0: r0,
-          x1: x1,
-          y1: y1,
-          r1: r1,
-          stops: _readColorStops(colorLine),
-          extend: gradientExtendFromHbInt(
-            exports.hb_color_line_get_extend(colorLine),
-          ),
-        );
-      }).toJS,
+            int _,
+            int _,
+            int colorLine,
+            double x0,
+            double y0,
+            double r0,
+            double x1,
+            double y1,
+            double r1,
+            int _,
+          ) {
+            final collector = activePaint;
+            if (collector == null) return;
+            collector.paintRadialGradient(
+              x0: x0,
+              y0: y0,
+              r0: r0,
+              x1: x1,
+              y1: y1,
+              r1: r1,
+              stops: _readColorStops(colorLine),
+              extend: gradientExtendFromHbInt(
+                exports.hb_color_line_get_extend(colorLine),
+              ),
+            );
+          })
+          .toJS,
       'viiiffffffi',
     );
     final sweepGrad = _addTableFunction(
       ((
-        int _,
-        int _,
-        int colorLine,
-        double x0,
-        double y0,
-        double startAngle,
-        double endAngle,
-        int _,
-      ) {
-        final collector = activePaint;
-        if (collector == null) return;
-        collector.paintSweepGradient(
-          x0: x0,
-          y0: y0,
-          startAngleRadians: startAngle,
-          endAngleRadians: endAngle,
-          stops: _readColorStops(colorLine),
-          extend: gradientExtendFromHbInt(
-            exports.hb_color_line_get_extend(colorLine),
-          ),
-        );
-      }).toJS,
+            int _,
+            int _,
+            int colorLine,
+            double x0,
+            double y0,
+            double startAngle,
+            double endAngle,
+            int _,
+          ) {
+            final collector = activePaint;
+            if (collector == null) return;
+            collector.paintSweepGradient(
+              x0: x0,
+              y0: y0,
+              startAngleRadians: startAngle,
+              endAngleRadians: endAngle,
+              stops: _readColorStops(colorLine),
+              extend: gradientExtendFromHbInt(
+                exports.hb_color_line_get_extend(colorLine),
+              ),
+            );
+          })
+          .toJS,
       'viiiffffi',
     );
     final pushGroup = _addTableFunction(

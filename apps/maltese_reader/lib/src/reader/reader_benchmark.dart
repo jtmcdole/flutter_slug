@@ -204,7 +204,8 @@ final class ReaderBenchmarkRunner {
             .clamp(0.0, 1.0);
         final smoothT = 0.5 - 0.5 * math.cos(math.pi * localT);
         final curlT = 0.04 + 0.92 * smoothT;
-        final angleDeg = 14.0 * math.sin(2.0 * math.pi * localT + turnIdx * 0.9);
+        final angleDeg =
+            14.0 * math.sin(2.0 * math.pi * localT + turnIdx * 0.9);
 
         _renderStep(
           turnOffset: turnIdx,

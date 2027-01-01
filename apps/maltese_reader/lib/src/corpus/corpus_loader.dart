@@ -119,19 +119,12 @@ abstract final class CorpusLoader {
       if (chapNumRaw != null) {
         final cleaned = _cleanText(chapNumRaw);
         if (cleaned.isNotEmpty) {
-          blocks.add(
-            BookBlock(
-              kind: .chapterNumber,
-              text: 'CHAPTER $cleaned',
-            ),
-          );
+          blocks.add(BookBlock(kind: .chapterNumber, text: 'CHAPTER $cleaned'));
         }
       } else if (chapTitleRaw != null) {
         final cleaned = _cleanText(chapTitleRaw);
         if (cleaned.isNotEmpty) {
-          blocks.add(
-            BookBlock(kind: .chapterTitle, text: cleaned),
-          );
+          blocks.add(BookBlock(kind: .chapterTitle, text: cleaned));
         }
       } else if (pBodyRaw != null) {
         final attrs = pAttrs ?? '';
@@ -139,9 +132,7 @@ abstract final class CorpusLoader {
         if (cleaned.isEmpty) continue;
         if (attrs.contains('class="line"')) {
           if (cleaned == 'THE END') {
-            blocks.add(
-              const BookBlock(kind: .chapterNumber, text: 'THE END'),
-            );
+            blocks.add(const BookBlock(kind: .chapterNumber, text: 'THE END'));
           }
           continue;
         }

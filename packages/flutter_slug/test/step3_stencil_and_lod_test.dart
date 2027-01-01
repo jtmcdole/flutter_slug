@@ -110,9 +110,7 @@ void main() {
             for (var r = 0; r <= rows; r++) {
               final expectedDilateY = r == 0 ? 1.0 : (r == rows ? -1.0 : 0.0);
               for (var c = 0; c <= cols; c++) {
-                final expectedDilateX = c == 0
-                    ? -1.0
-                    : (c == cols ? 1.0 : 0.0);
+                final expectedDilateX = c == 0 ? -1.0 : (c == cols ? 1.0 : 0.0);
                 final vi = baseVert + r * (cols + 1) + c;
                 final f = vi * stride;
                 final dilateX = v[f + 4];
@@ -162,10 +160,7 @@ void main() {
                 expect(idx[cellTriIdx + 4], equals(bl));
                 expect(idx[cellTriIdx + 5], equals(br));
 
-                for (final tri in [
-                  (tl, bl, tr),
-                  (tr, bl, br),
-                ]) {
+                for (final tri in [(tl, bl, tr), (tr, bl, br)]) {
                   final ax = v[tri.$1 * stride];
                   final ay = v[tri.$1 * stride + 1];
                   final bx = v[tri.$2 * stride];
@@ -207,8 +202,7 @@ void main() {
               }
 
               final baseSlope =
-                  (dilatedEmX(2) - dilatedEmX(1)) /
-                  (dilatedX(2) - dilatedX(1));
+                  (dilatedEmX(2) - dilatedEmX(1)) / (dilatedX(2) - dilatedX(1));
               for (var c = 0; c < cols; c++) {
                 final cellSlope =
                     (dilatedEmX(c + 1) - dilatedEmX(c)) /
@@ -237,113 +231,110 @@ void main() {
   });
 
   group('Step 3 Render Plan & Front-to-Back Stencil Ordering', () {
-    test(
-      'orders opaque cylinderFold flap -> front -> background with disjoint '
-      'stencil masks and cast drop-shadow propagation',
-      () {
-        const size = ui.Size(600, 400);
-        const pageRect = ui.Rect.fromLTWH(40, 20, 520, 360);
-        final plan = SlugRenderPlan.build(
-          logicalSize: size,
-          layers: [
-            const SlugLayer(
-              deformer: SlugDeformer.flat(),
-              sheetColor: ui.Color(0xFFFAF6EE),
-              sheetRect: pageRect,
+    test('orders opaque cylinderFold flap -> front -> background with disjoint '
+        'stencil masks and cast drop-shadow propagation', () {
+      const size = ui.Size(600, 400);
+      const pageRect = ui.Rect.fromLTWH(40, 20, 520, 360);
+      final plan = SlugRenderPlan.build(
+        logicalSize: size,
+        layers: [
+          const SlugLayer(
+            deformer: SlugDeformer.flat(),
+            sheetColor: ui.Color(0xFFFAF6EE),
+            sheetRect: pageRect,
+          ),
+          SlugLayer(
+            deformer: SlugDeformer.pageTurn(
+              progress: 0.42,
+              radius: 44.0,
+              tiltDegrees: 12.0,
             ),
-            SlugLayer(
-              deformer: SlugDeformer.pageTurn(
-                progress: 0.42,
-                radius: 44.0,
-                tiltDegrees: 12.0,
-              ),
-              sheetColor: const ui.Color(0xFFFAF6EE),
-              backSheetColor: const ui.Color(0xFFF3ECE0),
-              sheetRect: pageRect,
-            ),
-          ],
-        );
+            sheetColor: const ui.Color(0xFFFAF6EE),
+            backSheetColor: const ui.Color(0xFFF3ECE0),
+            sheetRect: pageRect,
+          ),
+        ],
+      );
 
-        expect(plan.usesStencil, isTrue);
-        expect(plan.subPasses, hasLength(3));
+      expect(plan.usesStencil, isTrue);
+      expect(plan.subPasses, hasLength(3));
 
-        // Sub-pass 0: Overturned flap (bit 0x01, readMask 0x00).
-        final flap = plan.subPasses[0];
-        expect(flap.layerMode, equals(2.0));
-        expect(flap.curlActive, equals(1.0));
-        expect(flap.sheetStencil.mode, equals(SlugStencilMode.stampOpaqueSheet));
-        expect(flap.sheetStencil.reference, equals(0x01));
-        expect(flap.sheetStencil.readMask, equals(0x00));
-        expect(flap.sheetStencil.writeMask, equals(0x01));
-        expect(flap.inkStencil.mode, equals(SlugStencilMode.matchSheetBit));
-        expect(flap.inkStencil.reference, equals(0x01));
-        expect(flap.inkStencil.readMask, equals(0x01));
+      // Sub-pass 0: Overturned flap (bit 0x01, readMask 0x00).
+      final flap = plan.subPasses[0];
+      expect(flap.layerMode, equals(2.0));
+      expect(flap.curlActive, equals(1.0));
+      expect(flap.sheetStencil.mode, equals(SlugStencilMode.stampOpaqueSheet));
+      expect(flap.sheetStencil.reference, equals(0x01));
+      expect(flap.sheetStencil.readMask, equals(0x00));
+      expect(flap.sheetStencil.writeMask, equals(0x01));
+      expect(flap.inkStencil.mode, equals(SlugStencilMode.matchSheetBit));
+      expect(flap.inkStencil.reference, equals(0x01));
+      expect(flap.inkStencil.readMask, equals(0x01));
 
-        // Sub-pass 1: Curling front face (bit 0x02, rejects 0x01).
-        final front = plan.subPasses[1];
-        expect(front.layerMode, equals(1.0));
-        expect(front.curlActive, equals(1.0));
-        expect(front.sheetStencil.reference, equals(0x02));
-        expect(front.sheetStencil.readMask, equals(0x01));
-        expect(front.sheetStencil.writeMask, equals(0x02));
-        expect(front.inkStencil.reference, equals(0x02));
-        expect(front.inkStencil.readMask, equals(0x03));
+      // Sub-pass 1: Curling front face (bit 0x02, rejects 0x01).
+      final front = plan.subPasses[1];
+      expect(front.layerMode, equals(1.0));
+      expect(front.curlActive, equals(1.0));
+      expect(front.sheetStencil.reference, equals(0x02));
+      expect(front.sheetStencil.readMask, equals(0x01));
+      expect(front.sheetStencil.writeMask, equals(0x02));
+      expect(front.inkStencil.reference, equals(0x02));
+      expect(front.inkStencil.readMask, equals(0x03));
 
-        // Sub-pass 2: Flat background page (bit 0x04, rejects 0x03, receives drop shadow).
-        final bg = plan.subPasses[2];
-        expect(bg.layerMode, equals(0.0));
-        expect(bg.curlActive, equals(0.0));
-        expect(bg.curlShadow, isNotNull);
-        expect(bg.curlShadow!.isActive, isTrue);
-        expect(bg.sheetStencil.reference, equals(0x04));
-        expect(bg.sheetStencil.readMask, equals(0x03));
-        expect(bg.sheetStencil.writeMask, equals(0x04));
-        expect(bg.inkStencil.reference, equals(0x04));
-        expect(bg.inkStencil.readMask, equals(0x07));
-      },
-    );
+      // Sub-pass 2: Flat background page (bit 0x04, rejects 0x03, receives drop shadow).
+      final bg = plan.subPasses[2];
+      expect(bg.layerMode, equals(0.0));
+      expect(bg.curlActive, equals(0.0));
+      expect(bg.curlShadow, isNotNull);
+      expect(bg.curlShadow!.isActive, isTrue);
+      expect(bg.sheetStencil.reference, equals(0x04));
+      expect(bg.sheetStencil.readMask, equals(0x03));
+      expect(bg.sheetStencil.writeMask, equals(0x04));
+      expect(bg.inkStencil.reference, equals(0x04));
+      expect(bg.inkStencil.readMask, equals(0x07));
+    });
 
-    test(
-      'culls overturned ink on single-sided stickerPeel while preserving '
-      'backing sheet stencil mask and honors explicit foldOrigin',
-      () {
-        const size = ui.Size(500, 300);
-        const rect = ui.Rect.fromLTWH(50, 30, 400, 240);
-        final peelPlan = SlugRenderPlan.build(
-          logicalSize: size,
-          layers: [
-            SlugLayer(
-              deformer: SlugDeformer.stickerPeel(progress: 0.38, radius: 28.0),
-              sheetColor: const ui.Color(0xFFFFF4D6),
-              backSheetColor: const ui.Color(0xFFE5DFD5),
-              sheetRect: rect,
-            ),
-          ],
-        );
+    test('culls overturned ink on single-sided stickerPeel while preserving '
+        'backing sheet stencil mask and honors explicit foldOrigin', () {
+      const size = ui.Size(500, 300);
+      const rect = ui.Rect.fromLTWH(50, 30, 400, 240);
+      final peelPlan = SlugRenderPlan.build(
+        logicalSize: size,
+        layers: [
+          SlugLayer(
+            deformer: SlugDeformer.stickerPeel(progress: 0.38, radius: 28.0),
+            sheetColor: const ui.Color(0xFFFFF4D6),
+            backSheetColor: const ui.Color(0xFFE5DFD5),
+            sheetRect: rect,
+          ),
+        ],
+      );
 
-        expect(peelPlan.subPasses, hasLength(2));
-        expect(peelPlan.subPasses[0].layerMode, equals(2.0));
-        expect(peelPlan.subPasses[0].sheetColor, equals(const ui.Color(0xFFE5DFD5)));
-        expect(peelPlan.subPasses[0].inkLayout, isNull);
-        expect(peelPlan.subPasses[1].layerMode, equals(1.0));
+      expect(peelPlan.subPasses, hasLength(2));
+      expect(peelPlan.subPasses[0].layerMode, equals(2.0));
+      expect(
+        peelPlan.subPasses[0].sheetColor,
+        equals(const ui.Color(0xFFE5DFD5)),
+      );
+      expect(peelPlan.subPasses[0].inkLayout, isNull);
+      expect(peelPlan.subPasses[1].layerMode, equals(1.0));
 
-        // Explicit foldOrigin override.
-        final explicitFold = SlugUniformPacking.resolveCylinderFold(
-          const SlugDeformer.cylinderFold(
-                progress: 0.0,
-                radius: 40.0,
-                angleRadians: 0.0,
-                foldOrigin: ui.Offset(300.0, 150.0),
-              )
-              as SlugCylinderFoldDeformer,
-          rect,
-        );
-        expect(explicitFold.foldOriginX, equals(300.0));
-        expect(explicitFold.foldOriginY, equals(150.0));
-        expect(explicitFold.isActive, isTrue);
-        expect(explicitFold.maxCurlS, closeTo(150.0, 1e-6));
-      },
-    );
+      // Explicit foldOrigin override.
+      final explicitFold = SlugUniformPacking.resolveCylinderFold(
+        const SlugDeformer.cylinderFold(
+              progress: 0.0,
+              radius: 40.0,
+              angleRadians: 0.0,
+              foldOrigin: ui.Offset(300.0, 150.0),
+            )
+            as SlugCylinderFoldDeformer,
+        rect,
+      );
+      expect(explicitFold.foldOriginX, equals(300.0));
+      expect(explicitFold.foldOriginY, equals(150.0));
+      expect(explicitFold.isActive, isTrue);
+      expect(explicitFold.maxCurlS, closeTo(150.0, 1e-6));
+    });
   });
 
   group('Step 3 GPU Telemetry LOD Counts, Stencil Occlusion & Resize Safety', () {
@@ -505,10 +496,7 @@ void main() {
                   sheetColor: const ui.Color(0xFFFAF6EE),
                 ),
                 SlugLayer(
-                  deformer: SlugDeformer.pageTurn(
-                    progress: 0.40,
-                    radius: 36.0,
-                  ),
+                  deformer: SlugDeformer.pageTurn(progress: 0.40, radius: 36.0),
                   layout: layout,
                   sheetColor: const ui.Color(0xFFFAF6EE),
                   backSheetColor: const ui.Color(0xFFF0E8DA),

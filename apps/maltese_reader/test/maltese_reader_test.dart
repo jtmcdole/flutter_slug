@@ -62,10 +62,7 @@ void main() {
         );
         addTearDown(() => eb?.dispose());
 
-        final novel = BookPaginator.paginate(
-          doc,
-          SlugFontChain.single(eb!),
-        );
+        final novel = BookPaginator.paginate(doc, SlugFontChain.single(eb!));
 
         // Log full-novel pagination performance metrics for verification.
         debugPrint(
@@ -147,7 +144,10 @@ void main() {
           ),
         );
         expect(curlSpread.layers, hasLength(3));
-        expect(curlSpread.layers.last.deformer, isA<SlugCylinderFoldDeformer>());
+        expect(
+          curlSpread.layers.last.deformer,
+          isA<SlugCylinderFoldDeformer>(),
+        );
         final fold =
             curlSpread.layers.last.deformer as SlugCylinderFoldDeformer;
         expect(fold.spineAnchored, isTrue);
@@ -243,7 +243,10 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 20)),
           );
           await tester.pump(const Duration(milliseconds: 16));
-          if (find.byKey(const Key('reader_telemetry_hud')).evaluate().isNotEmpty) {
+          if (find
+              .byKey(const Key('reader_telemetry_hud'))
+              .evaluate()
+              .isNotEmpty) {
             break;
           }
         }
@@ -270,8 +273,10 @@ void main() {
 
         // Under Impeller GPU (--enable-flutter-gpu), verify autoRetained idle
         // sleep reaches 0 GPU draws on a resting flat page!
-        final hasLiveGpu =
-            find.byKey(const Key('reader_slug_scene')).evaluate().isNotEmpty;
+        final hasLiveGpu = find
+            .byKey(const Key('reader_slug_scene'))
+            .evaluate()
+            .isNotEmpty;
         if (hasLiveGpu) {
           // Pump extra frames so SlugScene promotes frame 1 -> retainedCache (0 draws).
           await tester.pump();

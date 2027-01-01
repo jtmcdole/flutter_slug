@@ -66,9 +66,7 @@ Future<Map<String, Object?>> _captureFontSnapshot(
       final gid = rasterCharToId[ch]!;
       final entry = atlas.glyphs[SlugGlyphKey(face.faceId, gid)]!;
       final grid = evaluator.rasterizeGlyph(entry, width: 24, height: 24);
-      grids[ch] = [
-        for (final row in grid) ...row,
-      ];
+      grids[ch] = [for (final row in grid) ...row];
     }
 
     return {
@@ -99,14 +97,15 @@ Future<Map<String, Object?>> _captureColorSnapshot() async {
     await _readCanonicalFont(SlugTestFonts.notoCbdt),
   );
   try {
-    final twFire = tw.extractColorGlyph(tw.shape('🔥').first.glyphId)!
-        as SlugColrV0Glyph;
-    final v1Fire = v1.extractColorGlyph(v1.shape('🔥').first.glyphId)!
-        as SlugColrV1Glyph;
-    final v1Ticket = v1.extractColorGlyph(v1.shape('🎫').first.glyphId)!
-        as SlugColrV1Glyph;
-    final cbdtFire = cbdt.extractColorGlyph(cbdt.shape('🔥').first.glyphId)!
-        as SlugBitmapGlyph;
+    final twFire =
+        tw.extractColorGlyph(tw.shape('🔥').first.glyphId)! as SlugColrV0Glyph;
+    final v1Fire =
+        v1.extractColorGlyph(v1.shape('🔥').first.glyphId)! as SlugColrV1Glyph;
+    final v1Ticket =
+        v1.extractColorGlyph(v1.shape('🎫').first.glyphId)! as SlugColrV1Glyph;
+    final cbdtFire =
+        cbdt.extractColorGlyph(cbdt.shape('🔥').first.glyphId)!
+            as SlugBitmapGlyph;
 
     return {
       'colrV0FireLayers': [

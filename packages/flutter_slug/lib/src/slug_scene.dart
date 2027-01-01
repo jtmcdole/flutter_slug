@@ -283,7 +283,8 @@ final class _SlugScenePainter extends CustomPainter {
   bool get _canRetain => switch (tuning.renderPolicy) {
     .alwaysLiveVector => false,
     .autoRetained => layers.every(
-      (l) => l.deformer is SlugFlatDeformer && l.motion is SlugStaticGlyphMotion,
+      (l) =>
+          l.deformer is SlugFlatDeformer && l.motion is SlugStaticGlyphMotion,
     ),
     .aggressiveCache => true,
   };

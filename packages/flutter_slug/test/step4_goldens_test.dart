@@ -187,177 +187,174 @@ void main() {
       },
     );
 
-    testWidgets(
-      'step4_ligature_selection_and_caret: fractional 1/3 and 2/3 ligature '
-      'selection highlights & carets inside ffi/ffl and !==/=> on flat, '
-      'planar3D, and wave surfaces',
-      (tester) async {
-        const surfaceSize = Size(680, 420);
-        tester.view.physicalSize = surfaceSize;
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.reset);
+    testWidgets('step4_ligature_selection_and_caret: fractional 1/3 and 2/3 ligature '
+        'selection highlights & carets inside ffi/ffl and !==/=> on flat, '
+        'planar3D, and wave surfaces', (tester) async {
+      const surfaceSize = Size(680, 420);
+      tester.view.physicalSize = surfaceSize;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-        final ebBytes = await tester.runAsync(
-          () => loadSlugTestFontBytes('EBGaramond.ttf'),
-        );
-        final firaBytes = await tester.runAsync(
-          () => loadSlugTestFontBytes('FiraCode-VariableFont_wght.ttf'),
-        );
+      final ebBytes = await tester.runAsync(
+        () => loadSlugTestFontBytes('EBGaramond.ttf'),
+      );
+      final firaBytes = await tester.runAsync(
+        () => loadSlugTestFontBytes('FiraCode-VariableFont_wght.ttf'),
+      );
 
-        final eb = await tester.runAsync(
-          () => SlugFontFace.loadFromBytes(ebBytes!),
-        );
-        final fira = await tester.runAsync(
-          () => SlugFontFace.loadFromBytes(
-            firaBytes!,
-            variations: const [SlugFontVariation.weight(500)],
-          ),
-        );
-        final engine = await tester.runAsync(() => SlugEngine.create());
-        addTearDown(() {
-          engine!.dispose();
-          eb!.dispose();
-          fira!.dispose();
-        });
+      final eb = await tester.runAsync(
+        () => SlugFontFace.loadFromBytes(ebBytes!),
+      );
+      final fira = await tester.runAsync(
+        () => SlugFontFace.loadFromBytes(
+          firaBytes!,
+          variations: const [SlugFontVariation.weight(500)],
+        ),
+      );
+      final engine = await tester.runAsync(() => SlugEngine.create());
+      addTearDown(() {
+        engine!.dispose();
+        eb!.dispose();
+        fira!.dispose();
+      });
 
-        final flatSerifLayout = SlugTextLayout.layout(
-          text: 'office waffle',
-          fontChain: SlugFontChain.single(eb!),
-          fontSize: 44.0,
-        );
-        final flatCodeLayout = SlugTextLayout.layout(
-          text: 'a !== b => c',
-          fontChain: SlugFontChain.single(fira!),
-          fontSize: 38.0,
-        );
+      final flatSerifLayout = SlugTextLayout.layout(
+        text: 'office waffle',
+        fontChain: SlugFontChain.single(eb!),
+        fontSize: 44.0,
+      );
+      final flatCodeLayout = SlugTextLayout.layout(
+        text: 'a !== b => c',
+        fontChain: SlugFontChain.single(fira!),
+        fontSize: 38.0,
+      );
 
-        final cardSerifLayout = SlugTextLayout.layout(
-          text: 'office waffle',
-          fontChain: SlugFontChain.single(eb),
-          fontSize: 34.0,
-        );
-        final waveCodeLayout = SlugTextLayout.layout(
-          text: 'a !== b => c',
-          fontChain: SlugFontChain.single(fira),
-          fontSize: 32.0,
-        );
+      final cardSerifLayout = SlugTextLayout.layout(
+        text: 'office waffle',
+        fontChain: SlugFontChain.single(eb),
+        fontSize: 34.0,
+      );
+      final waveCodeLayout = SlugTextLayout.layout(
+        text: 'a !== b => c',
+        fontChain: SlugFontChain.single(fira),
+        fontSize: 32.0,
+      );
 
-        // Planar3D tilt centered around bottom-left card (x=180, y=306).
-        final tiltMatrix = Matrix4.identity()
-          ..translateByDouble(180.0, 306.0, 0.0, 1.0)
-          ..setEntry(3, 2, 0.0014)
-          ..rotateY(0.36)
-          ..rotateX(-0.14)
-          ..translateByDouble(-180.0, -306.0, 0.0, 1.0);
+      // Planar3D tilt centered around bottom-left card (x=180, y=306).
+      final tiltMatrix = Matrix4.identity()
+        ..translateByDouble(180.0, 306.0, 0.0, 1.0)
+        ..setEntry(3, 2, 0.0014)
+        ..rotateY(0.36)
+        ..rotateX(-0.14)
+        ..translateByDouble(-180.0, -306.0, 0.0, 1.0);
 
-        const surfaceKey = Key('step4_ligature_selection_and_caret');
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: RepaintBoundary(
-              key: surfaceKey,
-              child: SizedBox(
-                width: surfaceSize.width,
-                height: surfaceSize.height,
-                child: SlugScene(
-                  engine: engine,
-                  backgroundColor: const Color(0xFF141B29),
-                  tuning: SlugTuning.alwaysLiveVector,
-                  layers: [
-                    // Top-left flat serif card: selects 1/3 inside 'ffi' -> 2/3 inside 'ffl'.
-                    SlugLayer(
-                      deformer: const SlugDeformer.flat(),
-                      layout: flatSerifLayout,
-                      inkColor: const Color(0xFF1E1A16),
-                      contentOffset: const Offset(48, 52),
-                      sheetColor: const Color(0xFFFAF6EE),
-                      sheetRect: const Rect.fromLTWH(24, 24, 308, 152),
-                      sheetCornerRadius: 14.0,
-                      sheetBorderWidth: 1.5,
-                      sheetBorderColor: const Color(0xFFCBD5E1),
-                      // "office waffle": index 2 = 1/3 into 'ffi', 11 = 2/3 into 'ffl'.
-                      selection: const TextRange(start: 2, end: 11),
-                      selectionColor: const Color(0x662563EB),
-                      caretOffset: 2,
-                      caretColor: const Color(0xFFE11D48),
-                      caretWidth: 2.5,
+      const surfaceKey = Key('step4_ligature_selection_and_caret');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: surfaceKey,
+            child: SizedBox(
+              width: surfaceSize.width,
+              height: surfaceSize.height,
+              child: SlugScene(
+                engine: engine,
+                backgroundColor: const Color(0xFF141B29),
+                tuning: SlugTuning.alwaysLiveVector,
+                layers: [
+                  // Top-left flat serif card: selects 1/3 inside 'ffi' -> 2/3 inside 'ffl'.
+                  SlugLayer(
+                    deformer: const SlugDeformer.flat(),
+                    layout: flatSerifLayout,
+                    inkColor: const Color(0xFF1E1A16),
+                    contentOffset: const Offset(48, 52),
+                    sheetColor: const Color(0xFFFAF6EE),
+                    sheetRect: const Rect.fromLTWH(24, 24, 308, 152),
+                    sheetCornerRadius: 14.0,
+                    sheetBorderWidth: 1.5,
+                    sheetBorderColor: const Color(0xFFCBD5E1),
+                    // "office waffle": index 2 = 1/3 into 'ffi', 11 = 2/3 into 'ffl'.
+                    selection: const TextRange(start: 2, end: 11),
+                    selectionColor: const Color(0x662563EB),
+                    caretOffset: 2,
+                    caretColor: const Color(0xFFE11D48),
+                    caretWidth: 2.5,
+                  ),
+                  // Top-right flat FiraCode card: selects 1/3 into '!==' -> 1/2 into '=>'.
+                  SlugLayer(
+                    deformer: const SlugDeformer.flat(),
+                    layout: flatCodeLayout,
+                    inkColor: const Color(0xFFE2E8F0),
+                    contentOffset: const Offset(374, 58),
+                    sheetColor: const Color(0xFF1E293B),
+                    sheetRect: const Rect.fromLTWH(348, 24, 308, 152),
+                    sheetCornerRadius: 14.0,
+                    sheetBorderWidth: 1.5,
+                    sheetBorderColor: const Color(0xFF38BDF8),
+                    // "a !== b => c": index 3 = 1/3 into '!==', 9 = 1/2 into '=>'.
+                    selection: const TextRange(start: 3, end: 9),
+                    selectionColor: const Color(0x7010B981),
+                    caretOffset: 4, // 2/3 inside '!=='
+                    caretColor: const Color(0xFFF59E0B),
+                    caretWidth: 2.5,
+                  ),
+                  // Bottom-left planar3D card: 2/3 of 'ffi' selected + foreshortened caret.
+                  SlugLayer(
+                    deformer: SlugDeformer.planar3D(
+                      transform: tiltMatrix,
+                      specularIntensity: 0.25,
                     ),
-                    // Top-right flat FiraCode card: selects 1/3 into '!==' -> 1/2 into '=>'.
-                    SlugLayer(
-                      deformer: const SlugDeformer.flat(),
-                      layout: flatCodeLayout,
-                      inkColor: const Color(0xFFE2E8F0),
-                      contentOffset: const Offset(374, 58),
-                      sheetColor: const Color(0xFF1E293B),
-                      sheetRect: const Rect.fromLTWH(348, 24, 308, 152),
-                      sheetCornerRadius: 14.0,
-                      sheetBorderWidth: 1.5,
-                      sheetBorderColor: const Color(0xFF38BDF8),
-                      // "a !== b => c": index 3 = 1/3 into '!==', 9 = 1/2 into '=>'.
-                      selection: const TextRange(start: 3, end: 9),
-                      selectionColor: const Color(0x7010B981),
-                      caretOffset: 4, // 2/3 inside '!=='
-                      caretColor: const Color(0xFFF59E0B),
-                      caretWidth: 2.5,
+                    layout: cardSerifLayout,
+                    inkColor: const Color(0xFF1E1A16),
+                    contentOffset: const Offset(62, 274),
+                    sheetColor: const Color(0xFFFAF6EE),
+                    sheetRect: const Rect.fromLTWH(32, 224, 296, 160),
+                    sheetCornerRadius: 14.0,
+                    sheetBorderWidth: 2.0,
+                    sheetBorderColor: const Color(0xFFD97706),
+                    // Select 2/3 of 'ffi' (indices 1..3), caret at 2/3 split (3).
+                    selection: const TextRange(start: 1, end: 3),
+                    selectionColor: const Color(0x662563EB),
+                    caretOffset: 3,
+                    caretColor: const Color(0xFFE11D48),
+                    caretWidth: 2.5,
+                  ),
+                  // Bottom-right wave ribbon: curved selection + caret inside '!==' and '=>'.
+                  SlugLayer(
+                    deformer: const SlugDeformer.wave(
+                      amplitude: 12.0,
+                      wavelength: 210.0,
+                      phase: 0.85,
+                      angleRadians: 0.14,
                     ),
-                    // Bottom-left planar3D card: 2/3 of 'ffi' selected + foreshortened caret.
-                    SlugLayer(
-                      deformer: SlugDeformer.planar3D(
-                        transform: tiltMatrix,
-                        specularIntensity: 0.25,
-                      ),
-                      layout: cardSerifLayout,
-                      inkColor: const Color(0xFF1E1A16),
-                      contentOffset: const Offset(62, 274),
-                      sheetColor: const Color(0xFFFAF6EE),
-                      sheetRect: const Rect.fromLTWH(32, 224, 296, 160),
-                      sheetCornerRadius: 14.0,
-                      sheetBorderWidth: 2.0,
-                      sheetBorderColor: const Color(0xFFD97706),
-                      // Select 2/3 of 'ffi' (indices 1..3), caret at 2/3 split (3).
-                      selection: const TextRange(start: 1, end: 3),
-                      selectionColor: const Color(0x662563EB),
-                      caretOffset: 3,
-                      caretColor: const Color(0xFFE11D48),
-                      caretWidth: 2.5,
-                    ),
-                    // Bottom-right wave ribbon: curved selection + caret inside '!==' and '=>'.
-                    SlugLayer(
-                      deformer: const SlugDeformer.wave(
-                        amplitude: 12.0,
-                        wavelength: 210.0,
-                        phase: 0.85,
-                        angleRadians: 0.14,
-                      ),
-                      layout: waveCodeLayout,
-                      inkColor: const Color(0xFFF8FAFC),
-                      contentOffset: const Offset(374, 276),
-                      sheetColor: const Color(0xFF1E3A5F),
-                      sheetRect: const Rect.fromLTWH(348, 224, 308, 160),
-                      sheetCornerRadius: 14.0,
-                      sheetBorderWidth: 2.0,
-                      sheetBorderColor: const Color(0xFF38BDF8),
-                      // Select 2/3 of '!==' (indices 2..4) and caret at 2/3 split (4).
-                      selection: const TextRange(start: 2, end: 4),
-                      selectionColor: const Color(0x88F59E0B),
-                      caretOffset: 4,
-                      caretColor: const Color(0xFF38BDF8),
-                      caretWidth: 2.5,
-                    ),
-                  ],
-                ),
+                    layout: waveCodeLayout,
+                    inkColor: const Color(0xFFF8FAFC),
+                    contentOffset: const Offset(374, 276),
+                    sheetColor: const Color(0xFF1E3A5F),
+                    sheetRect: const Rect.fromLTWH(348, 224, 308, 160),
+                    sheetCornerRadius: 14.0,
+                    sheetBorderWidth: 2.0,
+                    sheetBorderColor: const Color(0xFF38BDF8),
+                    // Select 2/3 of '!==' (indices 2..4) and caret at 2/3 split (4).
+                    selection: const TextRange(start: 2, end: 4),
+                    selectionColor: const Color(0x88F59E0B),
+                    caretOffset: 4,
+                    caretColor: const Color(0xFF38BDF8),
+                    caretWidth: 2.5,
+                  ),
+                ],
               ),
             ),
           ),
-        );
-        await tester.pump();
+        ),
+      );
+      await tester.pump();
 
-        await expectLater(
-          find.byKey(surfaceKey),
-          matchesGoldenFile('goldens/step4_ligature_selection_and_caret.png'),
-        );
-      },
-    );
+      await expectLater(
+        find.byKey(surfaceKey),
+        matchesGoldenFile('goldens/step4_ligature_selection_and_caret.png'),
+      );
+    });
 
     testWidgets(
       'step4_debug_overlays: 2x2 diagnostic grid showing bandHeatmap, '

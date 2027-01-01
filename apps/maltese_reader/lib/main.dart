@@ -388,8 +388,7 @@ final class _MalteseReaderScreenState extends State<MalteseReaderScreen>
   bool _canTurnForward(int pageCount) =>
       pageCount > 1 && _activePosition < _maxPosition(pageCount);
 
-  bool _canTurnBackward(int pageCount) =>
-      pageCount > 1 && _activePosition > 0;
+  bool _canTurnBackward(int pageCount) => pageCount > 1 && _activePosition > 0;
 
   bool _canIssueTurn({required bool backward, required int pageCount}) {
     if (pageCount <= 1) return false;

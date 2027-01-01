@@ -191,10 +191,7 @@ final class SlugSubPassPlan {
 /// Ordered GPU render plan produced from a back-to-front list of [SlugLayer]s.
 final class SlugRenderPlan {
   /// Creates a render plan.
-  const SlugRenderPlan({
-    required this.subPasses,
-    required this.usesStencil,
-  });
+  const SlugRenderPlan({required this.subPasses, required this.usesStencil});
 
   /// Ordered sub-passes to encode within a single GPU render pass:
   /// 1. Opaque sheet passes **front-to-back** (stamping disjoint stencil bits
@@ -284,7 +281,11 @@ final class SlugRenderPlan {
             (rawFlapColor != null &&
                 layer.sheetColor != null &&
                 ownFold.landingBlend > 0.0)
-            ? ui.Color.lerp(rawFlapColor, layer.sheetColor!, ownFold.landingBlend)
+            ? ui.Color.lerp(
+                rawFlapColor,
+                layer.sheetColor!,
+                ownFold.landingBlend,
+              )
             : rawFlapColor;
 
         if (flapSheetColor != null && flapSheetColor.a >= 0.999) {
@@ -733,10 +734,7 @@ final class SlugRenderPlan {
     int nextOccludingMask,
     int nextBit,
   )
-  _allocateOpaqueStencil({
-    required int occludingMask,
-    required int nextBit,
-  }) {
+  _allocateOpaqueStencil({required int occludingMask, required int nextBit}) {
     if (nextBit < 8) {
       final bit = 1 << nextBit;
       final sheetStencil = SlugStencilState(
