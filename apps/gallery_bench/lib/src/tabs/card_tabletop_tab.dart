@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_slug/flutter_slug.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
@@ -123,11 +125,25 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
   Offset _tiltNormalized = Offset.zero;
   bool _lockTiltPreview = false;
 
+  // Canonical card logical coordinates projected through SlugCamera so cards
+  // scale cleanly to any monitor size at full native physical pixel density
+  // with zero mesh rebuilds on window resize.
+  static const double _cardWidth = 380.0;
+  static const double _cardHeight = 260.0;
+  static const Rect _canonicalSheetRect = Rect.fromLTWH(
+    14.0,
+    12.0,
+    _cardWidth - 28.0,
+    _cardHeight - 24.0,
+  );
+  static const Offset _canonicalContentOffset = Offset(32.0, 30.0);
+  static const double _canonicalTextWidth = _cardWidth - 64.0;
+
   // Cache derived variable-weight faces by quantized weight (step 25) so
   // slider scrubbing reuses existing faceIds & baked atlas rows cleanly.
   final Map<int, SlugFontFace> _firaWeights = {};
   final Map<int, SlugFontFace> _ebWeights = {};
-  final Map<(String, int, int), SlugParagraphLayout> _layoutCache = {};
+  final Map<(String, int), SlugParagraphLayout> _layoutCache = {};
 
   @override
   void dispose() {
@@ -195,19 +211,14 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
     ),
   };
 
-  SlugParagraphLayout _layoutForCard(
-    _TabletopCardSpec spec,
-    int weight,
-    double maxWidth,
-  ) {
-    final widthBucket = (maxWidth / 16.0).round() * 16;
+  SlugParagraphLayout _layoutForCard(_TabletopCardSpec spec, int weight) {
     return _layoutCache.putIfAbsent(
-      (spec.id, weight, widthBucket),
+      (spec.id, weight),
       () => SlugTextLayout.layout(
         text: '${spec.title}\n\n${spec.body}',
         fontChain: _chainFor(spec.fontMode, weight),
-        fontSize: spec.fontMode == _CardFontMode.serifEmoji ? 20.0 : 17.5,
-        maxWidth: maxWidth,
+        fontSize: spec.fontMode == _CardFontMode.serifEmoji ? 21.0 : 18.0,
+        maxWidth: _canonicalTextWidth,
         lineHeight: 1.42,
       ),
     );
@@ -318,25 +329,29 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
                     return LayoutBuilder(
                       builder: (context, cardConstraints) {
                         final cardSize = Size(
-                          cardConstraints.maxWidth,
-                          cardConstraints.maxHeight,
+                          math.max(1.0, cardConstraints.maxWidth),
+                          math.max(1.0, cardConstraints.maxHeight),
                         );
-                        final sheetRect = Rect.fromLTWH(
-                          14,
-                          12,
-                          (cardSize.width - 28).clamp(80.0, 900.0),
-                          (cardSize.height - 24).clamp(80.0, 600.0),
+                        final fitScale = math.max(
+                          0.1,
+                          math.min(
+                            cardSize.width / _cardWidth,
+                            cardSize.height / _cardHeight,
+                          ),
                         );
-                        final layout = _layoutForCard(
-                          spec,
-                          weight,
-                          (sheetRect.width - 36).clamp(60.0, 860.0),
+                        final cardCamera = SlugCamera(
+                          zoom: fitScale,
+                          center: const Offset(
+                            _cardWidth * 0.5,
+                            _cardHeight * 0.5,
+                          ),
                         );
+                        final layout = _layoutForCard(spec, weight);
 
                         final SlugDeformer deformer;
                         if (isActive) {
-                          final cx = cardSize.width * 0.5;
-                          final cy = cardSize.height * 0.5;
+                          const cx = _cardWidth * 0.5;
+                          const cy = _cardHeight * 0.5;
                           final matrix = Matrix4.identity()
                             ..translateByDouble(cx, cy, 0.0, 1.0)
                             ..setEntry(3, 2, 0.0014)
@@ -367,7 +382,11 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
                               borderRadius: BorderRadius.circular(14),
                               child: engine != null && !engine.isDisposed
                                   ? SlugScene(
+                                      key: Key(
+                                        'tabletop_slug_scene_${spec.id}',
+                                      ),
                                       engine: engine,
+                                      camera: cardCamera,
                                       backgroundColor: const Color(0xFF0E131D),
                                       tuning: widget.tuning,
                                       telemetry: widget.telemetry,
@@ -376,12 +395,10 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
                                           deformer: deformer,
                                           layout: layout,
                                           inkColor: spec.inkColor,
-                                          contentOffset: Offset(
-                                            sheetRect.left + 18,
-                                            sheetRect.top + 18,
-                                          ),
+                                          contentOffset:
+                                              _canonicalContentOffset,
                                           sheetColor: spec.sheetColor,
-                                          sheetRect: sheetRect,
+                                          sheetRect: _canonicalSheetRect,
                                           sheetCornerRadius: 16.0,
                                           sheetBorderWidth: isActive
                                               ? 2.5

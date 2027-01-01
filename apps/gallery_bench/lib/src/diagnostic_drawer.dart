@@ -259,73 +259,78 @@ final class StudioDiagnosticDrawer extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               StudioControlCard(
-                child: ValueListenableBuilder<SlugFrameSample?>(
-                  valueListenable: latestSampleListenable,
-                  builder: (context, sample, _) {
-                    final liveLine = sample == null
-                        ? 'Live: awaiting GPU frame...'
-                        : 'enc=${sample.cpuEncodeMs.toStringAsFixed(2)}ms · '
-                              'gpu=${sample.gpuTimeMs.toStringAsFixed(2)}ms · '
-                              'draws=${sample.drawCallCount} · '
-                              '${sample.renderPath.name}';
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SlugLabel(
-                          'Live Engine Telemetry',
-                          engine: activeEngine,
-                          fontChain: fonts?.codeEmojiChain,
-                          fontSize: 13.5,
-                          color: const Color(0xFF7DD3FC),
-                        ),
-                        const SizedBox(height: 8),
-                        SlugLabel(
-                          liveLine,
-                          engine: activeEngine,
-                          fontChain: fonts?.codeEmojiChain,
-                          fontSize: 11.5,
-                          color: const Color(0xFFE2E8F0),
-                        ),
-                        const SizedBox(height: 10),
-                        _MetricRow(
-                          label: 'GPU Backend',
-                          value: hasGpu
-                              ? activeEngine.backend.name
-                              : 'Unavailable',
-                        ),
-                        _MetricRow(
-                          label: 'Color Ring',
-                          value: hasGpu
-                              ? '${activeEngine.colorRingTextureCount} / ${tuning.colorRingSlots}'
-                              : '-',
-                        ),
-                        _MetricRow(
-                          label: 'Retained Snapshots',
-                          value: hasGpu
-                              ? '${activeEngine.retainedSnapshotCount}'
-                              : '-',
-                        ),
-                        _MetricRow(
-                          label: 'Cached Meshes (LRU)',
-                          value: hasGpu
-                              ? '${activeEngine.cachedMeshCount} / ${tuning.maxCachedMeshes}'
-                              : '-',
-                        ),
-                        _MetricRow(
-                          label: 'Stencil Buffers',
-                          value: hasGpu
-                              ? '${activeEngine.stencilTextureCount} / 1'
-                              : '-',
-                        ),
-                        _MetricRow(
-                          label: 'Atlas Uploads (full/delta)',
-                          value: hasGpu
-                              ? '${activeEngine.fullAtlasUploadCount} / ${activeEngine.deltaAtlasUploadCount}'
-                              : '-',
-                        ),
-                      ],
-                    );
-                  },
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<SlugFrameSample?>(
+                    valueListenable: latestSampleListenable,
+                    builder: (context, sample, _) {
+                      final liveLine = sample == null
+                          ? 'Live: awaiting GPU frame...'
+                          : 'enc=${sample.cpuEncodeMs.toStringAsFixed(2)}ms · '
+                                'gpu=${sample.gpuTimeMs.toStringAsFixed(2)}ms · '
+                                'draws=${sample.drawCallCount} · '
+                                '${sample.framebufferWidth}x${sample.framebufferHeight} · '
+                                '${sample.renderPath.name}';
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SlugLabel(
+                            'Live Engine Telemetry',
+                            engine: activeEngine,
+                            fontChain: fonts?.codeEmojiChain,
+                            fontSize: 13.5,
+                            color: const Color(0xFF7DD3FC),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            liveLine,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontFamily: 'Consolas',
+                              color: Color(0xFFE2E8F0),
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          _MetricRow(
+                            label: 'GPU Backend',
+                            value: hasGpu
+                                ? activeEngine.backend.name
+                                : 'Unavailable',
+                          ),
+                          _MetricRow(
+                            label: 'Color Ring',
+                            value: hasGpu
+                                ? '${activeEngine.colorRingTextureCount} / ${tuning.colorRingSlots}'
+                                : '-',
+                          ),
+                          _MetricRow(
+                            label: 'Retained Snapshots',
+                            value: hasGpu
+                                ? '${activeEngine.retainedSnapshotCount}'
+                                : '-',
+                          ),
+                          _MetricRow(
+                            label: 'Cached Meshes (LRU)',
+                            value: hasGpu
+                                ? '${activeEngine.cachedMeshCount} / ${tuning.maxCachedMeshes}'
+                                : '-',
+                          ),
+                          _MetricRow(
+                            label: 'Stencil Buffers',
+                            value: hasGpu
+                                ? '${activeEngine.stencilTextureCount} / 1'
+                                : '-',
+                          ),
+                          _MetricRow(
+                            label: 'Atlas Uploads (full/delta)',
+                            value: hasGpu
+                                ? '${activeEngine.fullAtlasUploadCount} / ${activeEngine.deltaAtlasUploadCount}'
+                                : '-',
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
               const SizedBox(height: 12),

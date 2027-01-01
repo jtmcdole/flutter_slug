@@ -336,46 +336,42 @@ final class _KineticHudTabState extends State<KineticHudTab>
                       final deformer = _buildDeformer(surfaceSize);
                       final motion = _buildMotion(text, maxWidth);
 
-                      return Center(
-                        child: SizedBox(
-                          width: surfaceSize.width,
-                          height: surfaceSize.height,
-                          child: engine != null && !engine.isDisposed
-                              ? SlugText(
+                      return SizedBox.expand(
+                        child: engine != null && !engine.isDisposed
+                            ? SlugText(
+                                text,
+                                key: const Key('hud_interactive_slug_text'),
+                                engine: engine,
+                                deformer: deformer,
+                                motion: motion,
+                                tuning: widget.tuning,
+                                telemetry: widget.telemetry,
+                                contentOffset: contentOffset,
+                                selection: _selection,
+                                selectionColor: const Color(0x7038BDF8),
+                                caretOffset: _caretOffset,
+                                caretAffinity: _caretAffinity,
+                                caretColor: const Color(0xFFF59E0B),
+                                caretWidth: 2.5,
+                                onTapDown: _handleTapDown,
+                                onPanUpdate: _handlePanUpdate,
+                                style: SlugTextStyle(
+                                  fontChain: _activeChain,
+                                  fontSize: 34.0,
+                                  color: const Color(0xFFF8FAFC),
+                                  lineHeight: 1.48,
+                                ),
+                              )
+                            : Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Text(
                                   text,
-                                  key: const Key('hud_interactive_slug_text'),
-                                  engine: engine,
-                                  deformer: deformer,
-                                  motion: motion,
-                                  tuning: widget.tuning,
-                                  telemetry: widget.telemetry,
-                                  contentOffset: contentOffset,
-                                  selection: _selection,
-                                  selectionColor: const Color(0x7038BDF8),
-                                  caretOffset: _caretOffset,
-                                  caretAffinity: _caretAffinity,
-                                  caretColor: const Color(0xFFF59E0B),
-                                  caretWidth: 2.5,
-                                  onTapDown: _handleTapDown,
-                                  onPanUpdate: _handlePanUpdate,
-                                  style: SlugTextStyle(
-                                    fontChain: _activeChain,
-                                    fontSize: 34.0,
-                                    color: const Color(0xFFF8FAFC),
-                                    lineHeight: 1.48,
-                                  ),
-                                )
-                              : Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                    text,
-                                    style: const TextStyle(
-                                      fontSize: 24,
-                                      color: Color(0xFFF8FAFC),
-                                    ),
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    color: Color(0xFFF8FAFC),
                                   ),
                                 ),
-                        ),
+                              ),
                       );
                     },
                   ),

@@ -216,4 +216,115 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'GalleryBenchApp renders Tabs 1-4 at native physical resolution via '
+    'SlugCamera without FittedBox/Transform.scale bitmap upscaling',
+    (tester) async {
+      // Simulate a HiDPI 2.0x monitor (1280x820 logical => 2560x1640 physical).
+      tester.view.physicalSize = const Size(2560, 1640);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(const GalleryBenchApp(benchmarkFrameCount: 16));
+      await _waitForStudioBootstrap(tester);
+
+      // Verify startup defaults match maltese_reader: autoRetained + StemBoost.
+      final autoPolicyChip = tester.widget<ChoiceChip>(
+        find.byKey(const Key('toolbar_policy_autoRetained')),
+      );
+      expect(autoPolicyChip.selected, isTrue);
+      final stemBoostChip = tester.widget<FilterChip>(
+        find.byKey(const Key('toolbar_stem_boost')),
+      );
+      expect(stemBoostChip.selected, isTrue);
+
+      final hasLiveGpu =
+          find.text('Impeller flutter_gpu').evaluate().isNotEmpty ||
+          find.text('WebGL2 OffscreenCanvas').evaluate().isNotEmpty;
+
+      if (hasLiveGpu) {
+        // Tab 1: BookCurlTab SlugScene must size directly to the LayoutBuilder
+        // stage viewport with zero FittedBox or Transform ancestors, and drive
+        // 1x/3x/6x Horizon Zoom purely via SlugCamera without shrinking or
+        // resizing the backing viewport or inflating sheetRect.
+        final sceneFinder = find.byKey(const Key('book_curl_slug_scene'));
+        expect(sceneFinder, findsOneWidget);
+        expect(
+          find.ancestor(of: sceneFinder, matching: find.byType(FittedBox)),
+          findsNothing,
+        );
+
+        final stageSize = tester.getSize(sceneFinder);
+        expect(stageSize.width, greaterThan(800.0));
+        expect(stageSize.height, greaterThan(550.0));
+
+        final scene1x = tester.widget<SlugScene>(sceneFinder);
+        final sheet1x = scene1x.layers.last.sheetRect;
+        expect(sheet1x, isNotNull);
+
+        // Verify physical framebuffer size reported in toolbar readout matches
+        // native HiDPI 2.0x stage physical pixels (no low-res upscaling!).
+        await tester.pump();
+        final readout1x = tester
+            .widget<Text>(find.byKey(const Key('toolbar_telemetry_readout')))
+            .data!;
+        final expectedW = (stageSize.width * 2.0).round();
+        final expectedH = (stageSize.height * 2.0).round();
+        expect(readout1x, contains('fb=${expectedW}x$expectedH'));
+        expect(readout1x, isNot(contains('meshes=24')));
+
+        // Switch to 3x and 6x Horizon Zoom: SlugCamera.zoom scales 3x / 6x
+        // while sheetRect and stage viewport stay identical (zero reflow!).
+        await _tapKey(tester, 'book_zoom_3x');
+        final scene3x = tester.widget<SlugScene>(sceneFinder);
+        expect(scene3x.camera.zoom, closeTo(scene1x.camera.zoom * 3.0, 1e-4));
+        expect(scene3x.layers.last.sheetRect, equals(sheet1x));
+        expect(tester.getSize(sceneFinder), equals(stageSize));
+
+        await _tapKey(tester, 'book_zoom_6x');
+        final scene6x = tester.widget<SlugScene>(sceneFinder);
+        expect(scene6x.camera.zoom, closeTo(scene1x.camera.zoom * 6.0, 1e-4));
+        expect(scene6x.layers.last.sheetRect, equals(sheet1x));
+        expect(tester.getSize(sceneFinder), equals(stageSize));
+
+        // Tab 2: CardTabletopTab projects canonical cards via SlugCamera inside
+        // full-resolution LayoutBuilder SlugScenes with zero FittedBox wrappers.
+        await _tapKey(tester, 'studio_tab_1');
+        final cardSceneFinder = find.byKey(
+          const Key('tabletop_slug_scene_serif'),
+        );
+        expect(cardSceneFinder, findsOneWidget);
+        expect(
+          find.ancestor(of: cardSceneFinder, matching: find.byType(FittedBox)),
+          findsNothing,
+        );
+        final cardScene = tester.widget<SlugScene>(cardSceneFinder);
+        expect(cardScene.camera.zoom, greaterThan(0.5));
+        expect(tester.getSize(cardSceneFinder).width, greaterThan(300.0));
+
+        // Tab 3: KineticHudTab SlugText renders at full stage dimensions.
+        await _tapKey(tester, 'studio_tab_2');
+        final hudFinder = find.byKey(const Key('hud_interactive_slug_text'));
+        expect(hudFinder, findsOneWidget);
+        expect(
+          find.ancestor(of: hudFinder, matching: find.byType(FittedBox)),
+          findsNothing,
+        );
+        expect(tester.getSize(hudFinder).width, greaterThan(800.0));
+
+        // Tab 4: FontLabTab SlugText renders without FittedBox scaling.
+        await _tapKey(tester, 'studio_tab_3');
+        final labFinder = find.byKey(const Key('font_lab_slug_preview'));
+        expect(labFinder, findsOneWidget);
+        expect(
+          find.ancestor(of: labFinder, matching: find.byType(FittedBox)),
+          findsNothing,
+        );
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }

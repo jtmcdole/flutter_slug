@@ -58,7 +58,21 @@ final class _BookCurlTabState extends State<BookCurlTab>
   bool _dragDirectionLocked = false;
   double _dragAccumDx = 0.0;
 
-  final Map<(int, int, int, bool), SlugParagraphLayout> _layoutCache = {};
+  double _lastEffectiveZoom = 1.0;
+
+  final Map<(int, bool), SlugParagraphLayout> _layoutCache = {};
+  (int, int)? _stickerTopKey;
+  SlugParagraphLayout? _stickerTopLayout;
+
+  static const double _bookWidth = 540.0;
+  static const double _bookHeight = 740.0;
+  static const double _bookMarginX = 48.0;
+  static const double _bookMarginY = 46.0;
+
+  static const double _stickerWidth = 520.0;
+  static const double _stickerHeight = 300.0;
+  static const double _stickerPadX = 34.0;
+  static const double _stickerPadY = 28.0;
 
   @override
   void initState() {
@@ -171,7 +185,7 @@ final class _BookCurlTabState extends State<BookCurlTab>
   void _onDragUpdate(DragUpdateDetails details, Size viewport) {
     if (_zoom > 1.05 && _panLensMode) {
       setState(() {
-        _zoomPan += details.delta;
+        _zoomPan -= details.delta / math.max(_lastEffectiveZoom, 0.1);
       });
       return;
     }
@@ -263,13 +277,9 @@ final class _BookCurlTabState extends State<BookCurlTab>
     required double maxWidth,
     required double lineHeight,
     required bool isVerso,
+    SlugTextAlign textAlign = .start,
   }) {
-    final cacheKey = (
-      keyId,
-      (fontSize * 10).round(),
-      maxWidth.round(),
-      isVerso,
-    );
+    final cacheKey = (keyId, isVerso);
     return _layoutCache.putIfAbsent(
       cacheKey,
       () => SlugTextLayout.layout(
@@ -278,52 +288,43 @@ final class _BookCurlTabState extends State<BookCurlTab>
         fontSize: fontSize,
         maxWidth: maxWidth,
         lineHeight: lineHeight,
+        textAlign: textAlign,
       ),
     );
   }
 
-  List<SlugLayer> _buildBookLayers(Size viewport) {
-    final padX = math.max(28.0, viewport.width * 0.08);
-    final padY = math.max(22.0, viewport.height * 0.06);
-    final baseRect = Rect.fromLTWH(
-      padX,
-      padY,
-      math.max(260.0, viewport.width - padX * 2.0),
-      math.max(240.0, viewport.height - padY * 2.0),
-    );
+  ({List<SlugLayer> layers, SlugCamera camera, double effectiveZoom})
+  _buildBookScene(Size viewport) {
+    const sheetRect = Rect.fromLTWH(0.0, 0.0, _bookWidth, _bookHeight);
+    const maxWidth = _bookWidth - _bookMarginX * 2.0;
+    const contentOffset = Offset(_bookMarginX, _bookMarginY);
 
-    final effectiveZoom = _zoom;
+    final availW = math.max(1.0, viewport.width * 0.90);
+    final availH = math.max(1.0, viewport.height * 0.90);
+    final fitScale = math.min(
+      availW / (_bookWidth * 1.16),
+      availH / _bookHeight,
+    );
+    final effectiveZoom = math.max(0.1, fitScale * _zoom);
+
     final foldProgress = _progress.clamp(0.0, 1.0);
-    // Aim the horizon zoom focal point straight at the active rolling cylinder
-    // crest inside the base page rectangle.
-    final focalX = _turningBackward
-        ? baseRect.left + baseRect.width * foldProgress
-        : baseRect.right - baseRect.width * foldProgress;
-    final focalY = baseRect.center.dy;
-
-    final scaledW = baseRect.width * effectiveZoom;
-    final scaledH = baseRect.height * effectiveZoom;
-    final scaledLeft =
-        viewport.width * 0.5 -
-        (focalX - baseRect.left) * effectiveZoom +
-        _zoomPan.dx;
-    final scaledTop =
-        viewport.height * 0.5 -
-        (focalY - baseRect.top) * effectiveZoom +
-        _zoomPan.dy;
-    final sheetRect = effectiveZoom <= 1.01
-        ? baseRect
-        : Rect.fromLTWH(scaledLeft, scaledTop, scaledW, scaledH);
-
-    final marginX = 36.0 * effectiveZoom;
-    final marginY = 30.0 * effectiveZoom;
-    final maxWidth = math.max(120.0, sheetRect.width - marginX * 2.0);
-    final baseFontSize = (baseRect.width / 29.0).clamp(15.0, 22.0);
-    final fontSize = baseFontSize * effectiveZoom;
-    final contentOffset = Offset(
-      sheetRect.left + marginX,
-      sheetRect.top + marginY,
-    );
+    const baseCenter = Offset(_bookWidth * 0.5, _bookHeight * 0.5);
+    var camCenter = baseCenter;
+    if (_zoom > 1.05) {
+      final blend = ((_zoom - 1.0) / 1.5).clamp(0.0, 1.0);
+      // Aim the horizon zoom lens straight at the active rolling cylinder
+      // crest where front serif prose and overturned verso text meet.
+      final ridgeX = foldProgress > 0.01
+          ? (_turningBackward
+                ? _bookWidth * foldProgress.clamp(0.12, 0.88)
+                : _bookWidth * (1.0 - foldProgress.clamp(0.12, 0.88)))
+          : baseCenter.dx;
+      final target = Offset(ridgeX, _bookHeight * 0.36);
+      camCenter = Offset(
+        baseCenter.dx + (target.dx - baseCenter.dx) * blend + _zoomPan.dx,
+        baseCenter.dy + (target.dy - baseCenter.dy) * blend + _zoomPan.dy,
+      );
+    }
 
     final frontIdx = _turningBackward
         ? math.max(0, _pageIndex - 1)
@@ -338,92 +339,104 @@ final class _BookCurlTabState extends State<BookCurlTab>
       keyId: frontIdx * 10 + 1,
       text: frontPage.frontText,
       chain: widget.fonts.serifEmojiChain,
-      fontSize: fontSize,
+      fontSize: 17.5,
       maxWidth: maxWidth,
-      lineHeight: 1.38,
+      lineHeight: 1.42,
       isVerso: false,
+      textAlign: .justify,
     );
     final versoLayout = _showVerso
         ? _cachedLayout(
             keyId: frontIdx * 10 + 2,
             text: frontPage.versoText,
             chain: widget.fonts.serifEmojiChain,
-            fontSize: fontSize * 0.94,
+            fontSize: 16.5,
             maxWidth: maxWidth,
-            lineHeight: 1.42,
+            lineHeight: 1.44,
             isVerso: true,
+            textAlign: .justify,
           )
         : null;
     final backLayout = _cachedLayout(
       keyId: backIdx * 10 + 1,
       text: backPage.frontText,
       chain: widget.fonts.serifEmojiChain,
-      fontSize: fontSize,
+      fontSize: 17.5,
       maxWidth: maxWidth,
-      lineHeight: 1.38,
+      lineHeight: 1.42,
       isVerso: false,
+      textAlign: .justify,
     );
 
-    final zoomTag = (effectiveZoom * 10).round();
-    final widthTag = maxWidth.round();
-    return [
-      SlugLayer(
-        deformer: const SlugDeformer.flat(),
-        layout: backLayout,
-        inkColor: const Color(0xFF1E1A16),
-        contentOffset: contentOffset,
-        sheetColor: const Color(0xFFFAF6EE),
-        sheetRect: sheetRect,
-        sheetBorderWidth: 1.5,
-        sheetBorderColor: const Color(0xFFD6CEC0),
-        meshCacheKey: 'book_${backIdx}_${zoomTag}_$widthTag',
-      ),
-      SlugLayer(
-        deformer: SlugDeformer.pageTurn(
-          progress: foldProgress,
-          radius: _radius * effectiveZoom,
-          tiltDegrees: _angleDegrees,
-          reverseDirection: _turningBackward,
+    return (
+      layers: [
+        SlugLayer(
+          deformer: const SlugDeformer.flat(),
+          layout: backLayout,
+          inkColor: const Color(0xFF1E1A16),
+          contentOffset: contentOffset,
+          sheetColor: const Color(0xFFFAF6EE),
+          sheetRect: sheetRect,
+          sheetBorderWidth: 1.0,
+          sheetBorderColor: const Color(0xFFD6CEC0),
+          paperGrainIntensity: 0.75,
+          meshCacheKey: 'book_recto_$backIdx',
         ),
-        layout: frontLayout,
-        versoLayout: versoLayout,
-        inkColor: const Color(0xFF1E1A16),
-        versoInkColor: const Color(0xFF332B24),
-        contentOffset: contentOffset,
-        sheetColor: const Color(0xFFFAF6EE),
-        backSheetColor: const Color(0xFFF1E8DA),
-        sheetRect: sheetRect,
-        sheetBorderWidth: 1.5,
-        sheetBorderColor: const Color(0xFFCBBFA8),
-        meshCacheKey: 'book_${frontIdx}_${zoomTag}_$widthTag',
-        versoMeshCacheKey: 'book_verso_${frontIdx}_${zoomTag}_$widthTag',
-      ),
-    ];
+        SlugLayer(
+          deformer: SlugDeformer.pageTurn(
+            progress: foldProgress,
+            radius: _radius,
+            tiltDegrees: _angleDegrees,
+            reverseDirection: _turningBackward,
+          ),
+          layout: frontLayout,
+          versoLayout: versoLayout,
+          inkColor: const Color(0xFF1E1A16),
+          versoInkColor: const Color(0xFF332B24),
+          contentOffset: contentOffset,
+          sheetColor: const Color(0xFFFAF6EE),
+          backSheetColor: const Color(0xFFF1E8DA),
+          sheetRect: sheetRect,
+          sheetBorderWidth: 1.0,
+          sheetBorderColor: const Color(0xFFCBBFA8),
+          paperGrainIntensity: 0.75,
+          meshCacheKey: 'book_recto_$frontIdx',
+          versoMeshCacheKey: 'book_verso_$frontIdx',
+        ),
+      ],
+      camera: SlugCamera(zoom: effectiveZoom, center: camCenter),
+      effectiveZoom: effectiveZoom,
+    );
   }
 
-  List<SlugLayer> _buildStickerLayers(Size viewport) {
-    final badgeW = math.min(540.0, math.max(260.0, viewport.width * 0.72));
-    final badgeH = math.min(310.0, math.max(210.0, viewport.height * 0.68));
-    final baseRect = Rect.fromCenter(
-      center: Offset(viewport.width * 0.5, viewport.height * 0.5),
-      width: badgeW,
-      height: badgeH,
+  ({List<SlugLayer> layers, SlugCamera camera, double effectiveZoom})
+  _buildStickerScene(Size viewport) {
+    const sheetRect = Rect.fromLTWH(0.0, 0.0, _stickerWidth, _stickerHeight);
+    const maxWidth = _stickerWidth - _stickerPadX * 2.0;
+    const contentOffset = Offset(_stickerPadX, _stickerPadY);
+
+    final availW = math.max(1.0, viewport.width * 0.84);
+    final availH = math.max(1.0, viewport.height * 0.82);
+    final fitScale = math.min(
+      availW / (_stickerWidth * 1.12),
+      availH / (_stickerHeight * 1.12),
     );
+    final effectiveZoom = math.max(0.1, fitScale * _zoom);
 
-    final effectiveZoom = _zoom;
-    final sheetRect = effectiveZoom <= 1.01
-        ? baseRect
-        : Rect.fromCenter(
-            center: baseRect.center + _zoomPan,
-            width: baseRect.width * effectiveZoom,
-            height: baseRect.height * effectiveZoom,
-          );
-
-    final padX = 34.0 * effectiveZoom;
-    final padY = 30.0 * effectiveZoom;
-    final maxWidth = math.max(120.0, sheetRect.width - padX * 2.0);
-    final fontSize = (baseRect.width / 17.5).clamp(18.0, 30.0) * effectiveZoom;
-    final contentOffset = Offset(sheetRect.left + padX, sheetRect.top + padY);
+    const baseCenter = Offset(_stickerWidth * 0.5, _stickerHeight * 0.5);
+    var camCenter = baseCenter;
+    if (_zoom > 1.05) {
+      final blend = ((_zoom - 1.0) / 1.5).clamp(0.0, 1.0);
+      final peelT = _progress.clamp(0.10, 0.90);
+      final target = Offset(
+        _stickerWidth * (1.0 - peelT * 0.65),
+        _stickerHeight * (1.0 - peelT * 0.55),
+      );
+      camCenter = Offset(
+        baseCenter.dx + (target.dx - baseCenter.dx) * blend + _zoomPan.dx,
+        baseCenter.dy + (target.dy - baseCenter.dy) * blend + _zoomPan.dy,
+      );
+    }
 
     final underLayout = _cachedLayout(
       keyId: 9001,
@@ -433,59 +446,69 @@ final class _BookCurlTabState extends State<BookCurlTab>
           'stencil: 0x04  depth: 0px\n'
           'REVEALED SURFACE ❤️🔥',
       chain: widget.fonts.codeV0Chain,
-      fontSize: fontSize * 0.90,
+      fontSize: 21.0,
       maxWidth: maxWidth,
       lineHeight: 1.46,
       isVerso: false,
     );
 
-    final stickerLayout = _cachedLayout(
-      keyId: 9002,
-      text:
-          '🚀 SLUG 🎫 BADGE\n'
-          'a !== b => peel\n'
-          '✨ fn -> vector\n'
-          'R=${_radius.round()}px  ${_angleDegrees.round()}° 🔥',
-      chain: widget.fonts.codeBoldEmojiChain,
-      fontSize: fontSize,
-      maxWidth: maxWidth,
-      lineHeight: 1.42,
-      isVerso: false,
-    );
+    final radiusTag = _radius.round();
+    final angleTag = _angleDegrees.round();
+    final stickerKey = (radiusTag, angleTag);
+    final SlugParagraphLayout stickerLayout;
+    if (_stickerTopKey == stickerKey && _stickerTopLayout != null) {
+      stickerLayout = _stickerTopLayout!;
+    } else {
+      stickerLayout = SlugTextLayout.layout(
+        text:
+            '🚀 SLUG 🎫 BADGE\n'
+            'a !== b => peel\n'
+            '✨ fn -> vector\n'
+            'R=${radiusTag}px  $angleTag° 🔥',
+        fontChain: widget.fonts.codeBoldEmojiChain,
+        fontSize: 23.0,
+        maxWidth: maxWidth,
+        lineHeight: 1.42,
+      );
+      _stickerTopKey = stickerKey;
+      _stickerTopLayout = stickerLayout;
+    }
 
-    final zoomTag = (effectiveZoom * 10).round();
-    return [
-      SlugLayer(
-        deformer: const SlugDeformer.flat(),
-        layout: underLayout,
-        inkColor: const Color(0xFFCBD5E1),
-        contentOffset: contentOffset,
-        sheetColor: const Color(0xFF1E293B),
-        sheetRect: sheetRect,
-        sheetCornerRadius: 22.0 * effectiveZoom,
-        sheetBorderWidth: 2.0,
-        sheetBorderColor: const Color(0xFF38BDF8),
-        meshCacheKey: 'sticker_under_$zoomTag',
-      ),
-      SlugLayer(
-        deformer: SlugDeformer.stickerPeel(
-          progress: _progress.clamp(0.0, 1.0),
-          radius: _radius * effectiveZoom,
-          peelAngleDegrees: _angleDegrees,
+    return (
+      layers: [
+        SlugLayer(
+          deformer: const SlugDeformer.flat(),
+          layout: underLayout,
+          inkColor: const Color(0xFFCBD5E1),
+          contentOffset: contentOffset,
+          sheetColor: const Color(0xFF1E293B),
+          sheetRect: sheetRect,
+          sheetCornerRadius: 22.0,
+          sheetBorderWidth: 2.0,
+          sheetBorderColor: const Color(0xFF38BDF8),
+          meshCacheKey: 'sticker_under',
         ),
-        layout: stickerLayout,
-        inkColor: const Color(0xFF111827),
-        contentOffset: contentOffset,
-        sheetColor: const Color(0xFFFFF4D6),
-        backSheetColor: const Color(0xFFE6DFD3),
-        sheetRect: sheetRect,
-        sheetCornerRadius: 22.0 * effectiveZoom,
-        sheetBorderWidth: 2.5,
-        sheetBorderColor: const Color(0xFFD97706),
-        meshCacheKey:
-            'sticker_top_${zoomTag}_${_radius.round()}_${_angleDegrees.round()}',
-      ),
-    ];
+        SlugLayer(
+          deformer: SlugDeformer.stickerPeel(
+            progress: _progress.clamp(0.0, 1.0),
+            radius: _radius,
+            peelAngleDegrees: _angleDegrees,
+          ),
+          layout: stickerLayout,
+          inkColor: const Color(0xFF111827),
+          contentOffset: contentOffset,
+          sheetColor: const Color(0xFFFFF4D6),
+          backSheetColor: const Color(0xFFE6DFD3),
+          sheetRect: sheetRect,
+          sheetCornerRadius: 22.0,
+          sheetBorderWidth: 2.5,
+          sheetBorderColor: const Color(0xFFD97706),
+          meshCacheKey: 'sticker_top_${radiusTag}_$angleTag',
+        ),
+      ],
+      camera: SlugCamera(zoom: effectiveZoom, center: camCenter),
+      effectiveZoom: effectiveZoom,
+    );
   }
 
   @override
@@ -513,9 +536,10 @@ final class _BookCurlTabState extends State<BookCurlTab>
                     math.max(1.0, stageConstraints.maxWidth),
                     math.max(1.0, stageConstraints.maxHeight),
                   );
-                  final layers = _mode == _CurlShowcaseMode.bookReader
-                      ? _buildBookLayers(viewport)
-                      : _buildStickerLayers(viewport);
+                  final scene = _mode == _CurlShowcaseMode.bookReader
+                      ? _buildBookScene(viewport)
+                      : _buildStickerScene(viewport);
+                  _lastEffectiveZoom = scene.effectiveZoom;
 
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -527,8 +551,10 @@ final class _BookCurlTabState extends State<BookCurlTab>
                       children: [
                         if (engine != null && !engine.isDisposed)
                           SlugScene(
+                            key: const Key('book_curl_slug_scene'),
                             engine: engine,
-                            layers: layers,
+                            layers: scene.layers,
+                            camera: scene.camera,
                             backgroundColor:
                                 _mode == _CurlShowcaseMode.bookReader
                                 ? const Color(0xFF1F1B17)
