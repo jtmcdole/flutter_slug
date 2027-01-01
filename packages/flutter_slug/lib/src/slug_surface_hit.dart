@@ -2,18 +2,21 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'deformer.dart';
+import 'slug_camera.dart';
 import 'slug_uniforms.dart';
 
 /// Analytical forward projection and inverse pointer unprojection matching
 /// `shaders/surface_math.glsl` for deformer-aware hit-testing.
 abstract final class SlugSurfaceHitMapper {
-  /// Projects a 2D logical-space point [localPos] through [deformer] into
-  /// widget-local screen coordinates (Y-down), matching `surface_math.glsl`.
+  /// Projects a 2D logical-space point [localPos] through [deformer] and
+  /// [camera] into widget-local screen coordinates (Y-down), matching
+  /// `surface_math.glsl`.
   static ui.Offset projectToWidget({
     required ui.Offset localPos,
     required ui.Size logicalSize,
     required SlugDeformer deformer,
     ui.Rect? sheetRect,
+    SlugCamera camera = const .identity(),
   }) {
     final rect = sheetRect ?? (ui.Offset.zero & logicalSize);
     final eval = _evalForward(
@@ -22,6 +25,7 @@ abstract final class SlugSurfaceHitMapper {
       logicalSize: logicalSize,
       deformer: deformer,
       sheetRect: rect,
+      camera: camera,
     );
     return ui.Offset(eval.sx, eval.sy);
   }
@@ -38,12 +42,22 @@ abstract final class SlugSurfaceHitMapper {
     required SlugDeformer deformer,
     ui.Offset contentOffset = ui.Offset.zero,
     ui.Rect? sheetRect,
+    SlugCamera camera = const .identity(),
   }) {
     final rect = sheetRect ?? (ui.Offset.zero & logicalSize);
+    final camCenter = camera.resolveCenter(logicalSize);
+    final vw = math.max(logicalSize.width, 1.0);
+    final vh = math.max(logicalSize.height, 1.0);
+    // Map widget screen pointer into logical surface space prior to deformer
+    // inversion when camera zoom/center differs from identity.
+    final unzoomedPointer = ui.Offset(
+      camCenter.dx + (pointerLocal.dx - vw * 0.5) / camera.zoom,
+      camCenter.dy + (pointerLocal.dy - vh * 0.5) / camera.zoom,
+    );
     final localSurface = switch (deformer) {
-      SlugFlatDeformer() => pointerLocal,
+      SlugFlatDeformer() => unzoomedPointer,
       final SlugPlanar3DDeformer planar => _invertPlanar3D(
-        pointerLocal,
+        unzoomedPointer,
         planar,
       ),
       SlugCylinderFoldDeformer() ||
@@ -53,6 +67,8 @@ abstract final class SlugSurfaceHitMapper {
         logicalSize: logicalSize,
         deformer: deformer,
         sheetRect: rect,
+        camera: camera,
+        initialGuess: unzoomedPointer,
       ),
     };
     return localSurface - contentOffset;
@@ -110,9 +126,11 @@ abstract final class SlugSurfaceHitMapper {
     required ui.Size logicalSize,
     required SlugDeformer deformer,
     required ui.Rect sheetRect,
+    required SlugCamera camera,
+    required ui.Offset initialGuess,
   }) {
-    var x = pointerLocal.dx;
-    var y = pointerLocal.dy;
+    var x = initialGuess.dx;
+    var y = initialGuess.dy;
     for (var iter = 0; iter < 8; iter++) {
       final f = _evalForward(
         x: x,
@@ -120,6 +138,7 @@ abstract final class SlugSurfaceHitMapper {
         logicalSize: logicalSize,
         deformer: deformer,
         sheetRect: sheetRect,
+        camera: camera,
       );
       final errX = f.sx - pointerLocal.dx;
       final errY = f.sy - pointerLocal.dy;
@@ -137,7 +156,7 @@ abstract final class SlugSurfaceHitMapper {
       y -= stepY.clamp(-120.0, 120.0);
     }
     if (!x.isFinite || !y.isFinite) {
-      return pointerLocal;
+      return initialGuess;
     }
     return ui.Offset(x, y);
   }
@@ -156,11 +175,16 @@ abstract final class SlugSurfaceHitMapper {
     required ui.Size logicalSize,
     required SlugDeformer deformer,
     required ui.Rect sheetRect,
+    required SlugCamera camera,
   }) {
     final vw = math.max(logicalSize.width, 1.0);
     final vh = math.max(logicalSize.height, 1.0);
-    final cx = vw * 0.5;
-    final cy = vh * 0.5;
+    final viewCx = vw * 0.5;
+    final viewCy = vh * 0.5;
+    final camCenter = camera.resolveCenter(logicalSize);
+    final cx = camCenter.dx;
+    final cy = camCenter.dy;
+    final zoom = camera.zoom;
     final camDist = math.max(
       SlugUniformPacking.cameraDistance(deformer, sheetRect),
       200.0,
@@ -191,25 +215,26 @@ abstract final class SlugSurfaceHitMapper {
       final w = math.max(rawW, 0.15);
       final invW = 1.0 / w;
       final zPersp = rawW > 0.15 ? (invW / camDist) : 0.0;
+      final scale = zoom * invW;
       return (
-        sx: cx + relX * invW,
-        sy: cy + relY * invW,
-        dsxDx: invW * (dpxDx + relX * (dpzDx * zPersp)),
-        dsxDy: invW * (dpxDy + relX * (dpzDy * zPersp)),
-        dsyDx: invW * (dpyDx + relY * (dpzDx * zPersp)),
-        dsyDy: invW * (dpyDy + relY * (dpzDy * zPersp)),
+        sx: viewCx + relX * scale,
+        sy: viewCy + relY * scale,
+        dsxDx: scale * (dpxDx + relX * (dpzDx * zPersp)),
+        dsxDy: scale * (dpxDy + relX * (dpzDy * zPersp)),
+        dsyDx: scale * (dpyDx + relY * (dpzDx * zPersp)),
+        dsyDy: scale * (dpyDy + relY * (dpzDy * zPersp)),
       );
     }
 
     switch (deformer) {
       case SlugFlatDeformer():
         return (
-          sx: x,
-          sy: y,
-          dsxDx: 1.0,
+          sx: viewCx + (x - cx) * zoom,
+          sy: viewCy + (y - cy) * zoom,
+          dsxDx: zoom,
           dsxDy: 0.0,
           dsyDx: 0.0,
-          dsyDy: 1.0,
+          dsyDy: zoom,
         );
 
       case final SlugPlanar3DDeformer planar:
@@ -218,15 +243,15 @@ abstract final class SlugSurfaceHitMapper {
         final hy = m[1] * x + m[5] * y + m[13];
         final hw = math.max(m[3] * x + m[7] * y + m[15], 1e-3);
         final invW = 1.0 / hw;
-        final sx = hx * invW;
-        final sy = hy * invW;
+        final lx = hx * invW;
+        final ly = hy * invW;
         return (
-          sx: sx,
-          sy: sy,
-          dsxDx: (m[0] - sx * m[3]) * invW,
-          dsxDy: (m[4] - sx * m[7]) * invW,
-          dsyDx: (m[1] - sy * m[3]) * invW,
-          dsyDy: (m[5] - sy * m[7]) * invW,
+          sx: viewCx + (lx - cx) * zoom,
+          sy: viewCy + (ly - cy) * zoom,
+          dsxDx: (m[0] - lx * m[3]) * invW * zoom,
+          dsxDy: (m[4] - lx * m[7]) * invW * zoom,
+          dsyDx: (m[1] - ly * m[3]) * invW * zoom,
+          dsyDy: (m[5] - ly * m[7]) * invW * zoom,
         );
 
       case final SlugCylinderFoldDeformer cyl:

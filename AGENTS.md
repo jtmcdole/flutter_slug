@@ -9,7 +9,8 @@
 | `packages/slug_font` | Pure Dart shaping, outline extraction, and Slug atlas baking | `harfbuzz_ffi`, `ffi`, `web`, `meta` (zero Flutter SDK) |
 | `packages/flutter_slug` | GPU renderers, GLSL shaders, deformers, widgets, and telemetry | `slug_font`, `flutter`, `flutter_gpu`, `flutter_gpu_shaders`, `hooks`, `code_assets`, `vector_math`, `web` |
 | `packages/slug_test_fonts` | Internal workspace-only canonical `.ttf` font fixtures and verbatim license texts (`publish_to: none`) | None (zero Flutter SDK; pure Dart) |
-| `apps/gallery_bench` | Showcase app, Perfetto benchmark runner, and integration goldens | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts` |
+| `apps/gallery_bench` | Showcase app, Perfetto benchmark runner, and integration goldens | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
+| `apps/maltese_reader` | Real-world 253-page *The Maltese Falcon* GPU book reader (1-up/2-up spreads, `PageTurnQueue`, 6x zoom inspector, 600-frame sweep) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
 | `docs/spec/01_public_api.md` | Authoritative public Dart API contract | Spec only |
 | `docs/spec/02_golden_and_perf_gates.md` | Cross-GPU golden tolerances, CI commands, and milestone gates | Spec only |
 | `docs/STATUS.md` | Active milestone status and next-step entry criteria | Tracking only |
@@ -38,7 +39,7 @@ These four invariants were verified on real hardware in the `gpu_text` prototype
 
 - Guard `packages/flutter_slug/hook/build.dart` with `if (!input.config.buildCodeAssets) return;` so `impellerc` never runs on Web builds.
 - Partition shader assets in `pubspec.yaml` with `platforms:`: ship `.shaderbundle` on native targets (`android`, `ios`, `linux`, `macos`, `windows`) and raw GLSL files plus `packages/slug_font/src/wasm/harfbuzz.wasm` on `web` (single canonical `harfbuzz.wasm` in `packages/slug_font/lib/src/wasm/`, never duplicated in `packages/flutter_slug`).
-- Keep the single canonical copy of all 5 open-licensed `.ttf` test/showcase fonts (`lib/fonts/`) and 4 verbatim license texts (`lib/licenses/`) in `packages/slug_test_fonts`; never duplicate `.ttf` files in `packages/slug_font`, `packages/flutter_slug`, or `apps/gallery_bench`.
+- Keep the single canonical copy of all 5 open-licensed `.ttf` test/showcase fonts (`lib/fonts/`) and 4 verbatim license texts (`lib/licenses/`) in `packages/slug_test_fonts`; never duplicate `.ttf` files in `packages/slug_font`, `packages/flutter_slug`, `apps/gallery_bench`, or `apps/maltese_reader`.
 - Web rendering uses a single reusable WebGL2 `OffscreenCanvas` (`stencil: true`, `premultipliedAlpha: true`) exported synchronously via `transferToImageBitmap()` and `ui_web.createImageFromImageBitmap()`. Never add HTML `PlatformView` overlays for text rendering.
 - Under `flutter test --platform chrome --wasm`, Flutter's `dart2wasm` test compiler only mounts `test/` as `org-dartlang-app:///`. Any import of `../test_support/` from `test/` must sit behind a `dart.library.js_interop` conditional bridge inside `test/`.
 
@@ -51,7 +52,8 @@ dart analyze
 (cd packages/slug_font && dart test && dart test -p chrome --compiler dart2wasm)
 (cd packages/flutter_slug && flutter test --enable-impeller --enable-flutter-gpu)
 (cd packages/flutter_slug && flutter test --platform chrome --wasm)
-(cd apps/gallery_bench && flutter test && flutter build web --wasm)
+(cd apps/gallery_bench && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
+(cd apps/maltese_reader && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
 ```
 
 Read `docs/STATUS.md` before starting a new step to confirm entry criteria and active scope.

@@ -9,6 +9,18 @@ import 'package:slug_font/slug_font.dart';
 import 'deformer.dart';
 import 'glyph_motion.dart';
 
+/// Spine attachment edge for book-spread surfaces inside [SlugLayer].
+enum SlugSpreadSide {
+  /// Standalone surface with no book-spine gutter occlusion or spread pairing.
+  none,
+
+  /// Left-hand (verso) page of a 2-up spread, bound along its right edge.
+  left,
+
+  /// Right-hand (recto) page of a 2-up spread, bound along its left edge.
+  right,
+}
+
 /// A single surface layer composited in one GPU render pass by
 /// [SlugEngine.renderLayers].
 ///
@@ -38,6 +50,9 @@ final class SlugLayer {
     this.versoMeshCacheKey,
     this.motion = const .none(),
     this.receiveDropShadow = true,
+    this.spreadSide = .none,
+    this.gutterShadowStrength = 0.0,
+    this.paperGrainIntensity = 0.0,
     this.selection,
     this.selectionColor = const ui.Color(0x553B82F6),
     this.caretOffset,
@@ -51,6 +66,14 @@ final class SlugLayer {
        assert(
          sheetBorderWidth >= 0.0,
          'sheetBorderWidth must be non-negative.',
+       ),
+       assert(
+         gutterShadowStrength >= 0.0 && gutterShadowStrength <= 1.0,
+         'gutterShadowStrength must be within 0.0..1.0.',
+       ),
+       assert(
+         paperGrainIntensity >= 0.0 && paperGrainIntensity <= 1.0,
+         'paperGrainIntensity must be within 0.0..1.0.',
        ),
        assert(caretWidth > 0.0, 'caretWidth must be positive.');
 
@@ -124,6 +147,19 @@ final class SlugLayer {
   /// Whether this layer receives cast drop shadows from an overlying
   /// [SlugCylinderFoldDeformer]. Defaults to `true`.
   final bool receiveDropShadow;
+
+  /// Optional book-spread side (`.left` or `.right`) enabling spine gutter
+  /// ambient occlusion and continuous cast flap drop-shadow routing across
+  /// both halves of a 2-up book spread. Defaults to [SlugSpreadSide.none].
+  final SlugSpreadSide spreadSide;
+
+  /// Intensity of book-spine gutter ambient occlusion along the bound edge in
+  /// `0.0..1.0` when [spreadSide] is `.left` or `.right`. Defaults to `0.0`.
+  final double gutterShadowStrength;
+
+  /// Intensity of zoom-adaptive 2-octave procedural paper fiber grain in
+  /// `sheet_surface.frag` (`0.0..1.0`, defaults to `0.0`).
+  final double paperGrainIntensity;
 
   /// Optional UTF-16 selection range rendered through `surface_math.glsl`
   /// behind [layout] glyphs (supporting fractional ligature slices).

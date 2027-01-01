@@ -26,6 +26,7 @@ final class SlugPositionedGlyph {
     required this.xAdvance,
     required this.xOffset,
     required this.yOffset,
+    this.fontSize,
   });
 
   /// Font face that shaped this glyph.
@@ -57,6 +58,11 @@ final class SlugPositionedGlyph {
 
   /// Shaping Y placement offset in layout units (Y-up em scaled by fontSize).
   final double yOffset;
+
+  /// Optional per-glyph font size in layout units (overrides
+  /// [SlugParagraphLayout.fontSize] when composing multi-size blocks via
+  /// [SlugParagraphLayout.compose]).
+  final double? fontSize;
 }
 
 /// Metrics and cluster bounds for one laid-out visual line.
@@ -73,6 +79,7 @@ final class SlugTextLine {
     required this.width,
     required this.clusterStart,
     required this.clusterEnd,
+    this.left = 0.0,
   });
 
   /// Zero-based line index.
@@ -93,7 +100,11 @@ final class SlugTextLine {
   /// Baseline Y coordinate of this line (Y-down).
   final double baselineY;
 
-  /// Total horizontal advance width of this line.
+  /// Left X offset of this line in layout units (reflecting [SlugTextAlign]
+  /// and `firstLineIndent`).
+  final double left;
+
+  /// Visual horizontal width of this line in layout units.
   final double width;
 
   /// Inclusive index into [SlugParagraphLayout.clusters].
@@ -101,6 +112,29 @@ final class SlugTextLine {
 
   /// Exclusive index into [SlugParagraphLayout.clusters].
   final int clusterEnd;
+}
+
+/// A positioned [SlugParagraphLayout] block passed to
+/// [SlugParagraphLayout.compose] to assemble multi-style or multi-size
+/// typography (such as book pages with running headers, chapter titles,
+/// justified body paragraphs, and folios) into a single GPU-renderable layout.
+@immutable
+final class SlugLayoutBlock {
+  /// Creates a positioned layout block.
+  const SlugLayoutBlock({
+    required this.layout,
+    this.offsetX = 0.0,
+    this.offsetY = 0.0,
+  });
+
+  /// Laid-out paragraph block.
+  final SlugParagraphLayout layout;
+
+  /// Horizontal offset in layout units.
+  final double offsetX;
+
+  /// Vertical offset in layout units.
+  final double offsetY;
 }
 
 final class _ClusterDetail {
@@ -187,12 +221,45 @@ final class _PendingCluster {
   final List<double> relativeCarets;
 }
 
+final class _PreparedLine {
+  const _PreparedLine({
+    required this.clusters,
+    required this.utf16Start,
+    required this.utf16End,
+    required this.isFirstLineOfParagraph,
+    required this.isLastLineOfParagraph,
+    required this.lineIsRtl,
+    required this.visibleEnd,
+    required this.firstVisible,
+    required this.visibleWidth,
+    required this.gapCount,
+    required this.indent,
+  });
+
+  final List<_PendingCluster> clusters;
+  final int utf16Start;
+  final int utf16End;
+  final bool isFirstLineOfParagraph;
+  final bool isLastLineOfParagraph;
+  final bool lineIsRtl;
+  final int visibleEnd;
+  final int firstVisible;
+  final double visibleWidth;
+  final int gapCount;
+  final double indent;
+
+  double get naturalExtent => indent + visibleWidth;
+}
+
 /// Pure-Dart multi-run, ligature-aware text layout implementing [SlugTextLayout]
 /// with zero Flutter SDK dependency.
 ///
 /// Supports grapheme-safe [SlugFontChain] fallback itemization, `GDEF` ligature
 /// caret queries (with uniform advance fallback when absent), line wrapping,
-/// sub-ligature caret stepping, and fractional selection boxes.
+/// horizontal [SlugTextAlign] (`start`, `center`, `end`, `justify`),
+/// first-line paragraph indentation without synthetic space characters,
+/// sub-ligature caret stepping, fractional selection boxes, line slicing, and
+/// multi-block page composition.
 final class SlugParagraphLayout implements SlugTextLayout {
   SlugParagraphLayout._({
     required this.text,
@@ -205,12 +272,20 @@ final class SlugParagraphLayout implements SlugTextLayout {
     required this.glyphs,
     required this.clusters,
     required List<_ClusterDetail> details,
+    this.textAlign = .start,
+    this.firstLineIndent = 0.0,
   }) : _details = details;
 
   /// Shapes and lays out [text] across [fontChain] at [fontSize].
   ///
   /// When [maxWidth] is provided and positive, lines wrap at whitespace
   /// boundaries (falling back to cluster boundaries for overlong words).
+  ///
+  /// [textAlign] controls horizontal line alignment (`start`, `center`, `end`,
+  /// or `justify`). [firstLineIndent] indents line 0 of each hard paragraph in
+  /// layout units without inserting synthetic space characters, preserving
+  /// exact UTF-16 indices for `clusters`, `hitTest`, `caretForOffset`, and
+  /// `selectionBoxesForRange`.
   factory SlugParagraphLayout.layout({
     required String text,
     required SlugFontChain fontChain,
@@ -219,6 +294,8 @@ final class SlugParagraphLayout implements SlugTextLayout {
     SlugShapingOptions options = const SlugShapingOptions(),
     double? lineHeight,
     double letterSpacing = 0.0,
+    SlugTextAlign textAlign = .start,
+    double firstLineIndent = 0.0,
   }) {
     if (!fontSize.isFinite || fontSize <= 0.0) {
       throw ArgumentError.value(
@@ -248,6 +325,13 @@ final class SlugParagraphLayout implements SlugTextLayout {
         'Must be finite.',
       );
     }
+    if (!firstLineIndent.isFinite || firstLineIndent < 0.0) {
+      throw ArgumentError.value(
+        firstLineIndent,
+        'firstLineIndent',
+        'Must be finite and non-negative.',
+      );
+    }
 
     final metrics = fontChain.primary.metrics;
     final lineAdvance = (lineHeight ?? metrics.lineHeight) * fontSize;
@@ -260,6 +344,13 @@ final class SlugParagraphLayout implements SlugTextLayout {
     final allDetails = <_ClusterDetail>[];
 
     if (text.isEmpty) {
+      final emptyLeft = _emptyLineStartX(
+        alignWidth: maxWidth ?? 0.0,
+        indent: firstLineIndent,
+        textAlign: textAlign,
+        isRtl: options.direction == .rtl,
+        hasMaxWidth: maxWidth != null,
+      );
       return SlugParagraphLayout._(
         text: text,
         fontSize: fontSize,
@@ -275,6 +366,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
             topY: 0.0,
             bottomY: lineAdvance,
             baselineY: ascenderPx,
+            left: emptyLeft,
             width: 0.0,
             clusterStart: 0,
             clusterEnd: 0,
@@ -283,6 +375,8 @@ final class SlugParagraphLayout implements SlugTextLayout {
         glyphs: const [],
         clusters: const [],
         details: const [],
+        textAlign: textAlign,
+        firstLineIndent: firstLineIndent,
       );
     }
 
@@ -300,102 +394,82 @@ final class SlugParagraphLayout implements SlugTextLayout {
     }
     hardLines.add((start: lineStart, end: text.length));
 
-    var maxLineWidth = 0.0;
+    final preparedLines = <_PreparedLine>[];
+    var maxNaturalExtent = 0.0;
 
-    void emitVisualLine(
+    void prepareLine(
       List<_PendingCluster> lineClusters, {
       required int utf16Start,
       required int utf16End,
+      required bool isFirstLineOfParagraph,
+      required bool isLastLineOfParagraph,
     }) {
-      final lineIndex = allLines.length;
-      final topY = lineIndex * lineAdvance;
-      final bottomY = topY + lineAdvance;
-      final baselineY = topY + ascenderPx;
-      final clusterStartIdx = allClusters.length;
-
-      var penX = 0.0;
-      for (var cIdx = 0; cIdx < lineClusters.length; cIdx++) {
-        final pending = lineClusters[cIdx];
-        final isLastOnLine = cIdx == lineClusters.length - 1;
-        final tracking = isLastOnLine ? 0.0 : letterSpacing;
-        final minX = penX;
-        final maxX = penX + pending.advance;
-        final glyphStart = allGlyphs.length;
-        final clusterGlobalIndex = allClusters.length;
-
-        var glyphPenX = penX;
-        for (final g in pending.shapedGlyphs) {
-          final xAdv = g.xAdvance * fontSize;
-          allGlyphs.add(
-            SlugPositionedGlyph(
-              face: pending.face,
-              key: SlugGlyphKey(pending.face.faceId, g.glyphId),
-              glyphId: g.glyphId,
-              clusterIndex: clusterGlobalIndex,
-              lineIndex: lineIndex,
-              x: glyphPenX,
-              baselineY: baselineY,
-              xAdvance: xAdv,
-              xOffset: g.xOffset * fontSize,
-              yOffset: g.yOffset * fontSize,
-            ),
-          );
-          glyphPenX += xAdv;
+      var lineIsRtl = options.direction == .rtl;
+      if (options.direction == .auto && lineClusters.isNotEmpty) {
+        lineIsRtl = lineClusters.first.isRtl;
+        for (final c in lineClusters) {
+          if (!c.isWhitespace) {
+            lineIsRtl = c.isRtl;
+            break;
+          }
         }
-
-        final componentCount = pending.componentOffsets.length - 1;
-        final cluster = SlugTextCluster(
-          utf16Start: pending.utf16Start,
-          utf16End: pending.utf16End,
-          glyphStart: glyphStart,
-          glyphCount: pending.shapedGlyphs.length,
-          minX: minX,
-          maxX: maxX,
-          minY: topY,
-          maxY: bottomY,
-          ligatureComponentCount: componentCount,
-          isRtl: pending.isRtl,
-        );
-
-        final caretXs = [for (final rel in pending.relativeCarets) minX + rel];
-        allClusters.add(cluster);
-        allDetails.add(
-          _ClusterDetail(
-            cluster: cluster,
-            lineIndex: lineIndex,
-            componentOffsets: pending.componentOffsets,
-            caretXs: caretXs,
-          ),
-        );
-
-        penX = maxX + tracking;
       }
 
-      if (penX > maxLineWidth) {
-        maxLineWidth = penX;
+      var visibleEnd = lineClusters.length;
+      if (!isLastLineOfParagraph || textAlign != .start) {
+        while (visibleEnd > 0 && lineClusters[visibleEnd - 1].isWhitespace) {
+          visibleEnd--;
+        }
       }
-      allLines.add(
-        SlugTextLine(
-          lineIndex: lineIndex,
-          utf16Start: utf16Start,
-          utf16End: utf16End,
-          topY: topY,
-          bottomY: bottomY,
-          baselineY: baselineY,
-          width: penX,
-          clusterStart: clusterStartIdx,
-          clusterEnd: allClusters.length,
-        ),
+      var firstVisible = 0;
+      while (firstVisible < visibleEnd &&
+          lineClusters[firstVisible].isWhitespace) {
+        firstVisible++;
+      }
+
+      var visibleWidth = 0.0;
+      var gapCount = 0;
+      for (var k = 0; k < visibleEnd; k++) {
+        if (k > 0) {
+          visibleWidth += letterSpacing;
+        }
+        visibleWidth += lineClusters[k].advance;
+        if (k > firstVisible &&
+            k < visibleEnd - 1 &&
+            lineClusters[k].isWhitespace) {
+          gapCount++;
+        }
+      }
+
+      final indent = isFirstLineOfParagraph ? firstLineIndent : 0.0;
+      final prepared = _PreparedLine(
+        clusters: lineClusters,
+        utf16Start: utf16Start,
+        utf16End: utf16End,
+        isFirstLineOfParagraph: isFirstLineOfParagraph,
+        isLastLineOfParagraph: isLastLineOfParagraph,
+        lineIsRtl: lineIsRtl,
+        visibleEnd: visibleEnd,
+        firstVisible: firstVisible,
+        visibleWidth: visibleWidth,
+        gapCount: gapCount,
+        indent: indent,
       );
+      preparedLines.add(prepared);
+      if (prepared.naturalExtent > maxNaturalExtent) {
+        maxNaturalExtent = prepared.naturalExtent;
+      }
     }
 
     for (final hard in hardLines) {
       final slice = text.substring(hard.start, hard.end);
       if (slice.isEmpty) {
-        emitVisualLine(
+        prepareLine(
           const [],
           utf16Start: hard.start,
           utf16End: hard.end,
+          isFirstLineOfParagraph: true,
+          isLastLineOfParagraph: true,
         );
         continue;
       }
@@ -435,14 +509,22 @@ final class SlugParagraphLayout implements SlugTextLayout {
       }
 
       if (maxWidth == null || pending.isEmpty) {
-        emitVisualLine(pending, utf16Start: hard.start, utf16End: hard.end);
+        prepareLine(
+          pending,
+          utf16Start: hard.start,
+          utf16End: hard.end,
+          isFirstLineOfParagraph: true,
+          isLastLineOfParagraph: true,
+        );
       } else {
         final wrapped = _wrapClusters(
           pending,
           maxWidth: maxWidth,
           letterSpacing: letterSpacing,
+          firstLineIndent: firstLineIndent,
         );
-        for (final visualClusters in wrapped) {
+        for (var wIdx = 0; wIdx < wrapped.length; wIdx++) {
+          final visualClusters = wrapped[wIdx];
           var lineUtf16Start = hard.start;
           var lineUtf16End = hard.end;
           if (visualClusters.isNotEmpty) {
@@ -457,37 +539,623 @@ final class SlugParagraphLayout implements SlugTextLayout {
               }
             }
           }
-          emitVisualLine(
+          prepareLine(
             visualClusters,
             utf16Start: lineUtf16Start,
             utf16End: lineUtf16End,
+            isFirstLineOfParagraph: wIdx == 0,
+            isLastLineOfParagraph: wIdx == wrapped.length - 1,
           );
         }
       }
+    }
+
+    final alignWidth = maxWidth ?? maxNaturalExtent;
+    var maxRightEdge = 0.0;
+
+    for (final prepared in preparedLines) {
+      final lineIndex = allLines.length;
+      final topY = lineIndex * lineAdvance;
+      final bottomY = topY + lineAdvance;
+      final baselineY = topY + ascenderPx;
+      final clusterStartIdx = allClusters.length;
+      final lineClusters = prepared.clusters;
+
+      if (lineClusters.isEmpty) {
+        final emptyLeft = _emptyLineStartX(
+          alignWidth: alignWidth,
+          indent: prepared.indent,
+          textAlign: textAlign,
+          isRtl: prepared.lineIsRtl,
+          hasMaxWidth: maxWidth != null || preparedLines.length > 1,
+        );
+        allLines.add(
+          SlugTextLine(
+            lineIndex: lineIndex,
+            utf16Start: prepared.utf16Start,
+            utf16End: prepared.utf16End,
+            topY: topY,
+            bottomY: bottomY,
+            baselineY: baselineY,
+            left: emptyLeft,
+            width: 0.0,
+            clusterStart: clusterStartIdx,
+            clusterEnd: clusterStartIdx,
+          ),
+        );
+        continue;
+      }
+
+      var extraPerGap = 0.0;
+      final double startX;
+      switch (textAlign) {
+        case .start:
+          startX = prepared.lineIsRtl
+              ? math.max(
+                  0.0,
+                  alignWidth - prepared.visibleWidth - prepared.indent,
+                )
+              : prepared.indent;
+        case .end:
+          startX = prepared.lineIsRtl
+              ? 0.0
+              : math.max(0.0, alignWidth - prepared.visibleWidth);
+        case .center:
+          final avail = math.max(0.0, alignWidth - prepared.indent);
+          final pad = math.max(0.0, (avail - prepared.visibleWidth) * 0.5);
+          startX = (prepared.lineIsRtl ? 0.0 : prepared.indent) + pad;
+        case .justify:
+          final canJustify =
+              maxWidth != null &&
+              !prepared.isLastLineOfParagraph &&
+              prepared.gapCount > 0 &&
+              prepared.visibleWidth < (alignWidth - prepared.indent);
+          if (canJustify) {
+            final slack = alignWidth - prepared.indent - prepared.visibleWidth;
+            extraPerGap = slack / prepared.gapCount;
+            startX = prepared.lineIsRtl ? 0.0 : prepared.indent;
+          } else {
+            // Final line of a hard paragraph or single-word line aligns to start.
+            startX = prepared.lineIsRtl
+                ? math.max(
+                    0.0,
+                    alignWidth - prepared.visibleWidth - prepared.indent,
+                  )
+                : prepared.indent;
+          }
+      }
+
+      final collapseTrailingSpaces =
+          !prepared.isLastLineOfParagraph && textAlign != .start;
+
+      var penX = startX;
+      for (var cIdx = 0; cIdx < lineClusters.length; cIdx++) {
+        final pending = lineClusters[cIdx];
+        final isTrailing = cIdx >= prepared.visibleEnd;
+        final isCollapsedTrailing = isTrailing && collapseTrailingSpaces;
+        final isJustifyGap =
+            extraPerGap > 0.0 &&
+            cIdx > prepared.firstVisible &&
+            cIdx < prepared.visibleEnd - 1 &&
+            pending.isWhitespace;
+        final extra = isJustifyGap ? extraPerGap : 0.0;
+        final effectiveAdvance = isCollapsedTrailing
+            ? 0.0
+            : pending.advance + extra;
+        final isLastActive =
+            cIdx == lineClusters.length - 1 ||
+            (collapseTrailingSpaces && cIdx >= prepared.visibleEnd - 1);
+        final tracking = isLastActive ? 0.0 : letterSpacing;
+
+        final minX = penX;
+        final maxX = penX + effectiveAdvance;
+        final glyphStart = allGlyphs.length;
+        final clusterGlobalIndex = allClusters.length;
+
+        var glyphPenX = penX;
+        final glyphCount = pending.shapedGlyphs.length;
+        for (var gIdx = 0; gIdx < glyphCount; gIdx++) {
+          final g = pending.shapedGlyphs[gIdx];
+          final double xAdv;
+          if (isCollapsedTrailing) {
+            xAdv = 0.0;
+          } else if (extra > 0.0 && gIdx == glyphCount - 1) {
+            xAdv = g.xAdvance * fontSize + extra;
+          } else {
+            xAdv = g.xAdvance * fontSize;
+          }
+          allGlyphs.add(
+            SlugPositionedGlyph(
+              face: pending.face,
+              key: SlugGlyphKey(pending.face.faceId, g.glyphId),
+              glyphId: g.glyphId,
+              clusterIndex: clusterGlobalIndex,
+              lineIndex: lineIndex,
+              x: glyphPenX,
+              baselineY: baselineY,
+              xAdvance: xAdv,
+              xOffset: g.xOffset * fontSize,
+              yOffset: g.yOffset * fontSize,
+              fontSize: fontSize,
+            ),
+          );
+          glyphPenX += xAdv;
+        }
+
+        final componentCount = pending.componentOffsets.length - 1;
+        final cluster = SlugTextCluster(
+          utf16Start: pending.utf16Start,
+          utf16End: pending.utf16End,
+          glyphStart: glyphStart,
+          glyphCount: glyphCount,
+          minX: minX,
+          maxX: maxX,
+          minY: topY,
+          maxY: bottomY,
+          ligatureComponentCount: componentCount,
+          isRtl: pending.isRtl,
+        );
+
+        final List<double> caretXs;
+        if (isCollapsedTrailing) {
+          caretXs = List<double>.filled(
+            pending.componentOffsets.length,
+            minX,
+            growable: false,
+          );
+        } else if (extra > 0.0) {
+          if (pending.advance > 1e-9) {
+            final scale = effectiveAdvance / pending.advance;
+            caretXs = [
+              for (final rel in pending.relativeCarets) minX + rel * scale,
+            ];
+          } else {
+            final comps = math.max(1, componentCount);
+            caretXs = List<double>.generate(comps + 1, (k) {
+              final t = k / comps;
+              return pending.isRtl
+                  ? minX + effectiveAdvance * (1.0 - t)
+                  : minX + effectiveAdvance * t;
+            }, growable: false);
+          }
+        } else {
+          caretXs = [for (final rel in pending.relativeCarets) minX + rel];
+        }
+
+        allClusters.add(cluster);
+        allDetails.add(
+          _ClusterDetail(
+            cluster: cluster,
+            lineIndex: lineIndex,
+            componentOffsets: pending.componentOffsets,
+            caretXs: caretXs,
+          ),
+        );
+
+        penX = maxX + tracking;
+      }
+
+      final lineWidth = math.max(0.0, penX - startX);
+      if (penX > maxRightEdge) {
+        maxRightEdge = penX;
+      }
+      allLines.add(
+        SlugTextLine(
+          lineIndex: lineIndex,
+          utf16Start: prepared.utf16Start,
+          utf16End: prepared.utf16End,
+          topY: topY,
+          bottomY: bottomY,
+          baselineY: baselineY,
+          left: startX,
+          width: lineWidth,
+          clusterStart: clusterStartIdx,
+          clusterEnd: allClusters.length,
+        ),
+      );
     }
 
     return SlugParagraphLayout._(
       text: text,
       fontSize: fontSize,
       lineAdvance: lineAdvance,
-      width: maxLineWidth,
+      width: maxRightEdge,
       height: allLines.length * lineAdvance,
       runs: List<SlugTextRun>.unmodifiable(allRuns),
       lines: List<SlugTextLine>.unmodifiable(allLines),
       glyphs: List<SlugPositionedGlyph>.unmodifiable(allGlyphs),
       clusters: List<SlugTextCluster>.unmodifiable(allClusters),
       details: List<_ClusterDetail>.unmodifiable(allDetails),
+      textAlign: textAlign,
+      firstLineIndent: firstLineIndent,
     );
+  }
+
+  /// Composes multiple positioned [SlugLayoutBlock]s (potentially with
+  /// different font sizes, alignments, or font chains) into a single unified
+  /// [SlugParagraphLayout].
+  ///
+  /// Preserves per-glyph font sizes (`SlugPositionedGlyph.fontSize`) so a
+  /// multi-style book page renders in one GPU mesh and one draw call while
+  /// retaining full `hitTest`, `caretForOffset`, and `selectionBoxesForRange`
+  /// geometry across all blocks.
+  factory SlugParagraphLayout.compose(
+    List<SlugLayoutBlock> blocks, {
+    double? width,
+    double? height,
+  }) {
+    if (width != null && (!width.isFinite || width < 0.0)) {
+      throw ArgumentError.value(width, 'width', 'Must be finite and >= 0.');
+    }
+    if (height != null && (!height.isFinite || height < 0.0)) {
+      throw ArgumentError.value(height, 'height', 'Must be finite and >= 0.');
+    }
+    if (blocks.isEmpty) {
+      return SlugParagraphLayout._(
+        text: '',
+        fontSize: 1.0,
+        lineAdvance: 1.0,
+        width: width ?? 0.0,
+        height: height ?? 0.0,
+        runs: const [],
+        lines: const [],
+        glyphs: const [],
+        clusters: const [],
+        details: const [],
+      );
+    }
+
+    final textBuffer = StringBuffer();
+    final allRuns = <SlugTextRun>[];
+    final allLines = <SlugTextLine>[];
+    final allGlyphs = <SlugPositionedGlyph>[];
+    final allClusters = <SlugTextCluster>[];
+    final allDetails = <_ClusterDetail>[];
+
+    var maxRight = 0.0;
+    var maxBottom = 0.0;
+
+    for (var bIdx = 0; bIdx < blocks.length; bIdx++) {
+      final block = blocks[bIdx];
+      final src = block.layout;
+      if (bIdx > 0) {
+        textBuffer.write('\n');
+      }
+      final utf16Base = textBuffer.length;
+      textBuffer.write(src.text);
+
+      final dx = block.offsetX;
+      final dy = block.offsetY;
+      final lineBase = allLines.length;
+      final clusterBase = allClusters.length;
+      final glyphBase = allGlyphs.length;
+
+      for (final run in src.runs) {
+        allRuns.add(
+          SlugTextRun(
+            face: run.face,
+            utf16Start: utf16Base + run.utf16Start,
+            utf16End: utf16Base + run.utf16End,
+            text: run.text,
+          ),
+        );
+      }
+
+      for (final line in src.lines) {
+        final shiftedLeft = dx + line.left;
+        final shiftedTop = dy + line.topY;
+        final shiftedBottom = dy + line.bottomY;
+        final shiftedRight = shiftedLeft + line.width;
+        if (shiftedRight > maxRight) {
+          maxRight = shiftedRight;
+        }
+        if (shiftedBottom > maxBottom) {
+          maxBottom = shiftedBottom;
+        }
+        allLines.add(
+          SlugTextLine(
+            lineIndex: lineBase + line.lineIndex,
+            utf16Start: utf16Base + line.utf16Start,
+            utf16End: utf16Base + line.utf16End,
+            topY: shiftedTop,
+            bottomY: shiftedBottom,
+            baselineY: dy + line.baselineY,
+            left: shiftedLeft,
+            width: line.width,
+            clusterStart: clusterBase + line.clusterStart,
+            clusterEnd: clusterBase + line.clusterEnd,
+          ),
+        );
+      }
+
+      for (final detail in src._details) {
+        final c = detail.cluster;
+        final shifted = SlugTextCluster(
+          utf16Start: utf16Base + c.utf16Start,
+          utf16End: utf16Base + c.utf16End,
+          glyphStart: glyphBase + c.glyphStart,
+          glyphCount: c.glyphCount,
+          minX: dx + c.minX,
+          maxX: dx + c.maxX,
+          minY: dy + c.minY,
+          maxY: dy + c.maxY,
+          ligatureComponentCount: c.ligatureComponentCount,
+          isRtl: c.isRtl,
+        );
+        if (shifted.maxX > maxRight) {
+          maxRight = shifted.maxX;
+        }
+        if (shifted.maxY > maxBottom) {
+          maxBottom = shifted.maxY;
+        }
+        allClusters.add(shifted);
+        allDetails.add(
+          _ClusterDetail(
+            cluster: shifted,
+            lineIndex: lineBase + detail.lineIndex,
+            componentOffsets: [
+              for (final off in detail.componentOffsets) utf16Base + off,
+            ],
+            caretXs: [for (final cx in detail.caretXs) dx + cx],
+          ),
+        );
+      }
+
+      for (final g in src.glyphs) {
+        allGlyphs.add(
+          SlugPositionedGlyph(
+            face: g.face,
+            key: g.key,
+            glyphId: g.glyphId,
+            clusterIndex: clusterBase + g.clusterIndex,
+            lineIndex: lineBase + g.lineIndex,
+            x: dx + g.x,
+            baselineY: dy + g.baselineY,
+            xAdvance: g.xAdvance,
+            xOffset: g.xOffset,
+            yOffset: g.yOffset,
+            fontSize: g.fontSize ?? src.fontSize,
+          ),
+        );
+      }
+    }
+
+    final primary = blocks.first.layout;
+    return SlugParagraphLayout._(
+      text: textBuffer.toString(),
+      fontSize: primary.fontSize,
+      lineAdvance: primary.lineAdvance,
+      width: width ?? maxRight,
+      height: height ?? maxBottom,
+      runs: List<SlugTextRun>.unmodifiable(allRuns),
+      lines: List<SlugTextLine>.unmodifiable(allLines),
+      glyphs: List<SlugPositionedGlyph>.unmodifiable(allGlyphs),
+      clusters: List<SlugTextCluster>.unmodifiable(allClusters),
+      details: List<_ClusterDetail>.unmodifiable(allDetails),
+      textAlign: primary.textAlign,
+      firstLineIndent: primary.firstLineIndent,
+    );
+  }
+
+  /// Extracts visual lines `[startLine, endLine)` into a self-contained
+  /// [SlugParagraphLayout] rebased vertically to `topY = 0.0`.
+  ///
+  /// Useful for splitting justified paragraphs cleanly across page breaks
+  /// without re-shaping or disturbing justification and first-line indentation.
+  SlugParagraphLayout sliceLines(int startLine, [int? endLine]) {
+    final end = endLine ?? lines.length;
+    if (startLine < 0 || end < startLine || end > lines.length) {
+      throw RangeError(
+        'Line slice [$startLine, $end) out of range 0..${lines.length}.',
+      );
+    }
+    if (startLine == end) {
+      return SlugParagraphLayout._(
+        text: '',
+        fontSize: fontSize,
+        lineAdvance: lineAdvance,
+        width: 0.0,
+        height: 0.0,
+        runs: const [],
+        lines: const [],
+        glyphs: const [],
+        clusters: const [],
+        details: const [],
+        textAlign: textAlign,
+        firstLineIndent: startLine == 0 ? firstLineIndent : 0.0,
+      );
+    }
+
+    final baseTopY = lines[startLine].topY;
+    var sliceUtf16Start = text.length;
+    var sliceUtf16End = 0;
+    for (var lIdx = startLine; lIdx < end; lIdx++) {
+      final l = lines[lIdx];
+      if (l.utf16Start < sliceUtf16Start) {
+        sliceUtf16Start = l.utf16Start;
+      }
+      if (l.utf16End > sliceUtf16End) {
+        sliceUtf16End = l.utf16End;
+      }
+      for (var cIdx = l.clusterStart; cIdx < l.clusterEnd; cIdx++) {
+        final c = clusters[cIdx];
+        if (c.utf16Start < sliceUtf16Start) {
+          sliceUtf16Start = c.utf16Start;
+        }
+        if (c.utf16End > sliceUtf16End) {
+          sliceUtf16End = c.utf16End;
+        }
+      }
+    }
+    sliceUtf16Start = sliceUtf16Start.clamp(0, text.length);
+    sliceUtf16End = sliceUtf16End.clamp(sliceUtf16Start, text.length);
+    final slicedText = text.substring(sliceUtf16Start, sliceUtf16End);
+
+    final outLines = <SlugTextLine>[];
+    final outClusters = <SlugTextCluster>[];
+    final outDetails = <_ClusterDetail>[];
+    final outGlyphs = <SlugPositionedGlyph>[];
+    var maxRight = 0.0;
+    var maxBottom = 0.0;
+
+    for (var lIdx = startLine; lIdx < end; lIdx++) {
+      final srcLine = lines[lIdx];
+      final newLineIdx = outLines.length;
+      final newClusterStart = outClusters.length;
+
+      for (var cIdx = srcLine.clusterStart; cIdx < srcLine.clusterEnd; cIdx++) {
+        final srcDetail = _details[cIdx];
+        final srcCluster = srcDetail.cluster;
+        final newClusterIdx = outClusters.length;
+        final newGlyphStart = outGlyphs.length;
+
+        for (
+          var gIdx = srcCluster.glyphStart;
+          gIdx < srcCluster.glyphStart + srcCluster.glyphCount;
+          gIdx++
+        ) {
+          final g = glyphs[gIdx];
+          outGlyphs.add(
+            SlugPositionedGlyph(
+              face: g.face,
+              key: g.key,
+              glyphId: g.glyphId,
+              clusterIndex: newClusterIdx,
+              lineIndex: newLineIdx,
+              x: g.x,
+              baselineY: g.baselineY - baseTopY,
+              xAdvance: g.xAdvance,
+              xOffset: g.xOffset,
+              yOffset: g.yOffset,
+              fontSize: g.fontSize ?? fontSize,
+            ),
+          );
+        }
+
+        final shiftedCluster = SlugTextCluster(
+          utf16Start: (srcCluster.utf16Start - sliceUtf16Start).clamp(
+            0,
+            slicedText.length,
+          ),
+          utf16End: (srcCluster.utf16End - sliceUtf16Start).clamp(
+            0,
+            slicedText.length,
+          ),
+          glyphStart: newGlyphStart,
+          glyphCount: srcCluster.glyphCount,
+          minX: srcCluster.minX,
+          maxX: srcCluster.maxX,
+          minY: srcCluster.minY - baseTopY,
+          maxY: srcCluster.maxY - baseTopY,
+          ligatureComponentCount: srcCluster.ligatureComponentCount,
+          isRtl: srcCluster.isRtl,
+        );
+        outClusters.add(shiftedCluster);
+        outDetails.add(
+          _ClusterDetail(
+            cluster: shiftedCluster,
+            lineIndex: newLineIdx,
+            componentOffsets: [
+              for (final off in srcDetail.componentOffsets)
+                (off - sliceUtf16Start).clamp(0, slicedText.length),
+            ],
+            caretXs: srcDetail.caretXs,
+          ),
+        );
+      }
+
+      final topY = srcLine.topY - baseTopY;
+      final bottomY = srcLine.bottomY - baseTopY;
+      final right = srcLine.left + srcLine.width;
+      if (right > maxRight) maxRight = right;
+      if (bottomY > maxBottom) maxBottom = bottomY;
+
+      outLines.add(
+        SlugTextLine(
+          lineIndex: newLineIdx,
+          utf16Start: (srcLine.utf16Start - sliceUtf16Start).clamp(
+            0,
+            slicedText.length,
+          ),
+          utf16End: (srcLine.utf16End - sliceUtf16Start).clamp(
+            0,
+            slicedText.length,
+          ),
+          topY: topY,
+          bottomY: bottomY,
+          baselineY: srcLine.baselineY - baseTopY,
+          left: srcLine.left,
+          width: srcLine.width,
+          clusterStart: newClusterStart,
+          clusterEnd: outClusters.length,
+        ),
+      );
+    }
+
+    final outRuns = <SlugTextRun>[];
+    for (final r in runs) {
+      if (r.utf16End <= sliceUtf16Start || r.utf16Start >= sliceUtf16End) {
+        continue;
+      }
+      final s = math.max(r.utf16Start, sliceUtf16Start) - sliceUtf16Start;
+      final e = math.min(r.utf16End, sliceUtf16End) - sliceUtf16Start;
+      outRuns.add(
+        SlugTextRun(
+          face: r.face,
+          utf16Start: s,
+          utf16End: e,
+          text: slicedText.substring(s, e),
+        ),
+      );
+    }
+
+    return SlugParagraphLayout._(
+      text: slicedText,
+      fontSize: fontSize,
+      lineAdvance: lineAdvance,
+      width: maxRight,
+      height: maxBottom,
+      runs: List<SlugTextRun>.unmodifiable(outRuns),
+      lines: List<SlugTextLine>.unmodifiable(outLines),
+      glyphs: List<SlugPositionedGlyph>.unmodifiable(outGlyphs),
+      clusters: List<SlugTextCluster>.unmodifiable(outClusters),
+      details: List<_ClusterDetail>.unmodifiable(outDetails),
+      textAlign: textAlign,
+      firstLineIndent: startLine == 0 ? firstLineIndent : 0.0,
+    );
+  }
+
+  static double _emptyLineStartX({
+    required double alignWidth,
+    required double indent,
+    required SlugTextAlign textAlign,
+    required bool isRtl,
+    required bool hasMaxWidth,
+  }) {
+    if (!hasMaxWidth) {
+      return isRtl ? 0.0 : indent;
+    }
+    return switch (textAlign) {
+      .start || .justify => isRtl ? math.max(0.0, alignWidth - indent) : indent,
+      .end => isRtl ? 0.0 : alignWidth,
+      .center => (isRtl ? 0.0 : indent) + math.max(0.0, alignWidth - indent) * 0.5,
+    };
   }
 
   /// Source text laid out by this instance.
   final String text;
 
-  /// Font size in layout units.
+  /// Primary font size in layout units.
   final double fontSize;
 
   /// Vertical line advance per visual line in layout units.
   final double lineAdvance;
+
+  /// Horizontal alignment configured during layout.
+  final SlugTextAlign textAlign;
+
+  /// First-line paragraph indentation in layout units.
+  final double firstLineIndent;
 
   /// Widest visual line width in layout units.
   final double width;
@@ -530,7 +1198,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
       return SlugHitTestResult(
         caret: SlugCaretPosition(
           utf16Offset: line.utf16Start,
-          x: 0.0,
+          x: line.left,
           topY: line.topY,
           bottomY: line.bottomY,
         ),
@@ -699,7 +1367,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
         return SlugCaretPosition(
           utf16Offset: clamped,
           affinity: affinity,
-          x: clamped == line.utf16Start ? 0.0 : line.width,
+          x: clamped == line.utf16Start ? line.left : (line.left + line.width),
           topY: line.topY,
           bottomY: line.bottomY,
         );
@@ -710,7 +1378,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
     return SlugCaretPosition(
       utf16Offset: clamped,
       affinity: affinity,
-      x: lastLine.width,
+      x: lastLine.left + lastLine.width,
       topY: lastLine.topY,
       bottomY: lastLine.bottomY,
     );
@@ -781,12 +1449,21 @@ final class SlugParagraphLayout implements SlugTextLayout {
     if (localY <= lines.first.topY) {
       return lines.first;
     }
+    var best = lines.first;
+    var bestDist = double.infinity;
     for (final line in lines) {
       if (localY >= line.topY && localY < line.bottomY) {
         return line;
       }
+      final dist = localY < line.topY
+          ? (line.topY - localY)
+          : (localY - line.bottomY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = line;
+      }
     }
-    return lines.last;
+    return best;
   }
 
   static bool _detectRunRtl(
@@ -875,26 +1552,36 @@ final class SlugParagraphLayout implements SlugTextLayout {
         advance += g.xAdvance * fontSize;
       }
 
-      final clusterText = fullText.substring(utf16Start, utf16End);
-      final graphemeSpans = segmentGraphemeClusters(clusterText);
-      final componentOffsets = <int>[
-        if (graphemeSpans.isEmpty)
-          utf16Start
-        else
-          for (final sp in graphemeSpans) utf16Start + sp.utf16Start,
-        utf16End,
-      ];
-      final componentCount = math.max(1, componentOffsets.length - 1);
-
-      final relativeCarets = _computeRelativeCarets(
-        face: face,
-        glyphs: group.glyphs,
-        componentCount: componentCount,
-        advance: advance,
-        fontSize: fontSize,
-        isRtl: isRtl,
-        direction: direction,
-      );
+      final List<int> componentOffsets;
+      final List<double> relativeCarets;
+      final bool isWhitespace;
+      if (utf16End - utf16Start == 1) {
+        final u = fullText.codeUnitAt(utf16Start);
+        isWhitespace = u == 0x20 || u == 0x09;
+        componentOffsets = [utf16Start, utf16End];
+        relativeCarets = isRtl ? [advance, 0.0] : [0.0, advance];
+      } else {
+        final clusterText = fullText.substring(utf16Start, utf16End);
+        isWhitespace = _isWhitespaceSlice(clusterText);
+        final graphemeSpans = segmentGraphemeClusters(clusterText);
+        componentOffsets = <int>[
+          if (graphemeSpans.isEmpty)
+            utf16Start
+          else
+            for (final sp in graphemeSpans) utf16Start + sp.utf16Start,
+          utf16End,
+        ];
+        final componentCount = math.max(1, componentOffsets.length - 1);
+        relativeCarets = _computeRelativeCarets(
+          face: face,
+          glyphs: group.glyphs,
+          componentCount: componentCount,
+          advance: advance,
+          fontSize: fontSize,
+          isRtl: isRtl,
+          direction: direction,
+        );
+      }
 
       result.add(
         _PendingCluster(
@@ -902,7 +1589,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
           utf16Start: utf16Start,
           utf16End: utf16End,
           isRtl: isRtl,
-          isWhitespace: _isWhitespaceSlice(clusterText),
+          isWhitespace: isWhitespace,
           shapedGlyphs: group.glyphs,
           advance: advance,
           componentOffsets: componentOffsets,
@@ -987,6 +1674,7 @@ final class SlugParagraphLayout implements SlugTextLayout {
     List<_PendingCluster> clusters, {
     required double maxWidth,
     required double letterSpacing,
+    double firstLineIndent = 0.0,
   }) {
     final lines = <List<_PendingCluster>>[];
     var current = <_PendingCluster>[];
@@ -994,10 +1682,13 @@ final class SlugParagraphLayout implements SlugTextLayout {
     var lastBreakIdx = -1;
 
     for (final c in clusters) {
+      final lineLimit = lines.isEmpty
+          ? math.max(0.0, maxWidth - firstLineIndent)
+          : maxWidth;
       final added = (current.isEmpty ? 0.0 : letterSpacing) + c.advance;
       if (current.isNotEmpty &&
           !c.isWhitespace &&
-          currentWidth + added > maxWidth) {
+          currentWidth + added > lineLimit) {
         if (lastBreakIdx >= 0) {
           lines.add(current.sublist(0, lastBreakIdx + 1));
           final carry = current.sublist(lastBreakIdx + 1);

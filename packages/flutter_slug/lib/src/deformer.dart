@@ -56,6 +56,7 @@ sealed class SlugDeformer {
     Offset? foldOrigin,
     bool doubleSided,
     bool reverseDirection,
+    bool spineAnchored,
   }) = SlugCylinderFoldDeformer;
 
   /// Convenience cylindrical fold preset tuned for book page turns.
@@ -64,6 +65,7 @@ sealed class SlugDeformer {
     double radius,
     double tiltDegrees,
     bool reverseDirection,
+    bool spineAnchored,
   }) = SlugCylinderFoldDeformer.pageTurn;
 
   /// Convenience cylindrical fold preset tuned for diagonal sticker peels.
@@ -207,6 +209,7 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
     this.foldOrigin,
     this.doubleSided = true,
     this.reverseDirection = false,
+    this.spineAnchored = false,
   }) : assert(
          progress >= 0.0 && progress <= 1.0,
          'progress must be finite and within 0.0..1.0.',
@@ -223,11 +226,16 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
        );
 
   /// Convenience preset tuned for book page turns.
+  ///
+  /// Set [spineAnchored] to `true` for 2-up open-book spreads so the fold
+  /// hinges cleanly along the center spine and tapers angle, cylinder radius,
+  /// and verso shading to flat rest at `progress == 1.0`.
   factory SlugCylinderFoldDeformer.pageTurn({
     required double progress,
     double radius = 56.0,
     double tiltDegrees = 12.0,
     bool reverseDirection = false,
+    bool spineAnchored = false,
   }) {
     _validateFiniteRange(progress, 0.0, 1.0, 'progress');
     _validatePositive(radius, 'radius');
@@ -238,6 +246,7 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
       angleRadians: tiltDegrees * (math.pi / 180.0),
       doubleSided: true,
       reverseDirection: reverseDirection,
+      spineAnchored: spineAnchored,
     );
   }
 
@@ -295,6 +304,12 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
   /// right-to-left).
   final bool reverseDirection;
 
+  /// Whether the fold hinges along the bound book spine (left edge for forward
+  /// turns, right edge for reverse turns) and smoothly tapers angle, cylinder
+  /// radius, and verso illumination as [progress] approaches `1.0` so landed
+  /// 2-up spread pages settle flush with zero visual pop.
+  final bool spineAnchored;
+
   @override
   SlugMeshLod get meshLod => .lod1Strip4x1;
 
@@ -307,7 +322,8 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
             other.angleRadians == angleRadians &&
             other.foldOrigin == foldOrigin &&
             other.doubleSided == doubleSided &&
-            other.reverseDirection == reverseDirection);
+            other.reverseDirection == reverseDirection &&
+            other.spineAnchored == spineAnchored);
   }
 
   @override
@@ -318,13 +334,14 @@ final class SlugCylinderFoldDeformer extends SlugDeformer {
     foldOrigin,
     doubleSided,
     reverseDirection,
+    spineAnchored,
   );
 
   @override
   String toString() =>
       'SlugCylinderFoldDeformer(progress: $progress, radius: $radius, '
       'angleRadians: $angleRadians, doubleSided: $doubleSided, '
-      'reverseDirection: $reverseDirection)';
+      'reverseDirection: $reverseDirection, spineAnchored: $spineAnchored)';
 }
 
 /// Curved cylindrical or gently toroidal panel deformer (`LOD1` `4x1` strip)

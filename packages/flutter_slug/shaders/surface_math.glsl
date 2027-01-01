@@ -19,6 +19,7 @@ uniform VertUniforms {
   vec4 u_deformerExtra;   // bytes 112..127: fold (originX, originY, dirX, dirY)
   vec4 u_sheetRect;       // bytes 128..143: (rectX, rectY, rectW, rectH)
   vec4 u_motionHeader;    // bytes 144..159: (baseCluster, clusterCount, 0.0, camDist)
+  vec4 u_camera;          // bytes 160..175: (camCenterX, camCenterY, zoom, reserved)
 } u_vert;
 
 struct SurfaceEval {
@@ -33,9 +34,12 @@ struct SurfaceEval {
 // perspective w for hardware perspective-correct varying interpolation.
 vec4 projectHomogeneousLogical(vec4 h) {
   vec2 viewport = max(u_vert.u_viewportAndFb.xy, vec2(1.0));
+  vec2 camCenter = u_vert.u_camera.xy;
+  float zoom = max(u_vert.u_camera.z + u_vert.u_camera.w * 0.0, 1e-4);
   float w = max(h.w, 1e-3);
-  float clipX = (2.0 * h.x / viewport.x) - w;
-  float clipY = w - (2.0 * h.y / viewport.y);
+  vec2 rel = h.xy - camCenter * w;
+  float clipX = (rel.x * zoom) / (0.5 * viewport.x);
+  float clipY = -(rel.y * zoom) / (0.5 * viewport.y);
   float ndcZ = clamp(0.5 + (h.z / w) * 0.0005, 0.01, 0.99);
   return vec4(clipX, clipY, ndcZ * w, w);
 }
@@ -53,8 +57,9 @@ SurfaceEval projectSurfacePos3WithJacobian(
   vec2 dpr,
   float camDist
 ) {
-  vec2 center = viewport * 0.5;
-  vec2 relXY = pos3.xy - center;
+  vec2 camCenter = u_vert.u_camera.xy;
+  float zoom = max(u_vert.u_camera.z + u_vert.u_camera.w * 0.0, 1e-4);
+  vec2 relXY = pos3.xy - camCenter;
   float d = max(camDist, 200.0);
   float rawW = (d - pos3.z) / d;
   float w = max(rawW, 0.15);
@@ -62,12 +67,12 @@ SurfaceEval projectSurfacePos3WithJacobian(
   float zPerspFactor = (rawW > 0.15) ? (invW / d) : 0.0;
 
   vec2 ndcXY = vec2(
-    relXY.x / (0.5 * viewport.x),
-    -relXY.y / (0.5 * viewport.y)
+    (relXY.x * zoom) / (0.5 * viewport.x),
+    -(relXY.y * zoom) / (0.5 * viewport.y)
   );
   float ndcZ = clamp(0.5 - pos3.z * 0.0004, 0.01, 0.99);
 
-  vec2 scaleXY = dpr * invW;
+  vec2 scaleXY = (dpr * zoom) * invW;
   vec2 dPixDx = scaleXY * (dPosX.xy + relXY * (dPosX.z * zPerspFactor));
   vec2 dPixDy = scaleXY * (dPosY.xy + relXY * (dPosY.z * zPerspFactor));
 
@@ -86,6 +91,7 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
   vec2 viewport = max(u_vert.u_viewportAndFb.xy, vec2(1.0));
   vec2 fbSize = max(u_vert.u_viewportAndFb.zw, vec2(1.0));
   vec2 dpr = fbSize / viewport;
+  float zoom = max(u_vert.u_camera.z + u_vert.u_camera.w * 0.0, 1e-4);
   float kind = u_vert.u_deformerHeader.x;
   float camDist = u_vert.u_motionHeader.w;
 
@@ -95,8 +101,8 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
     vec4 h = vec4(localPos.x, localPos.y, 0.0, 1.0);
     result.clipPos = projectHomogeneousLogical(h);
     result.normal = vec3(0.0, 0.0, 1.0);
-    result.dPixDx = vec2(dpr.x, 0.0);
-    result.dPixDy = vec2(0.0, dpr.y);
+    result.dPixDx = vec2(dpr.x * zoom, 0.0);
+    result.dPixDy = vec2(0.0, dpr.y * zoom);
     result.curlS = 0.0;
   } else if (kind < 1.5) {
     // SlugPlanar3DDeformer: exact projective homography + analytic quotient-rule
@@ -118,8 +124,8 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
 
     result.clipPos = projectHomogeneousLogical(h);
     result.normal = (nLen > 1e-6) ? (rawNormal / nLen) : vec3(0.0, 0.0, 1.0);
-    result.dPixDx = dLogDx * dpr;
-    result.dPixDy = dLogDy * dpr;
+    result.dPixDx = dLogDx * (dpr * zoom);
+    result.dPixDy = dLogDy * (dpr * zoom);
     result.curlS = 0.0;
   } else if (kind < 2.5) {
     // SlugCylinderFoldDeformer: piecewise C1 cylindrical roll + overturned flap.

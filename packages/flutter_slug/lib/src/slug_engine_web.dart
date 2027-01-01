@@ -15,6 +15,7 @@ import 'package:web/web.dart' as web;
 
 import 'deformer.dart';
 import 'glyph_motion.dart';
+import 'slug_camera.dart';
 import 'slug_layer.dart';
 import 'slug_mesh_builder.dart';
 import 'slug_motion_table.dart';
@@ -1039,6 +1040,7 @@ final class SlugEngineBackend {
     ui.Color? caretColor,
     double caretWidth = 2.0,
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) => renderLayers(
@@ -1063,6 +1065,7 @@ final class SlugEngineBackend {
     ],
     backgroundColor: backgroundColor,
     isolateOutput: isolateOutput,
+    camera: camera,
     tuning: tuning,
     telemetry: telemetry,
   );
@@ -1075,6 +1078,7 @@ final class SlugEngineBackend {
     required List<SlugLayer> layers,
     ui.Color backgroundColor = const ui.Color(0x00000000),
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) {
@@ -1221,6 +1225,7 @@ final class SlugEngineBackend {
             cylinderFold: sp.cylinderFold,
             motionBaseCluster: motionSlice.baseCluster,
             motionClusterCount: motionSlice.clusterCount,
+            camera: camera,
           );
           gl.bindBuffer(web.WebGL2RenderingContext.UNIFORM_BUFFER, _vertUbo);
           gl.bufferSubData(
@@ -1242,6 +1247,10 @@ final class SlugEngineBackend {
               curlShadow: sp.curlShadow,
               curlActive: sp.curlActive,
               layerMode: sp.layerMode,
+              spineX: sp.spineX,
+              gutterStrength: sp.gutterShadowStrength,
+              landingBlend: sp.landingBlend,
+              paperGrainIntensity: sp.paperGrainIntensity,
             );
             gl.bindBuffer(
               web.WebGL2RenderingContext.UNIFORM_BUFFER,
@@ -1292,6 +1301,10 @@ final class SlugEngineBackend {
               curlShadow: sp.curlShadow,
               curlActive: sp.curlActive,
               layerMode: sp.layerMode,
+              spineX: sp.spineX,
+              invSpineBand: sp.invSpineBand,
+              gutterStrength: sp.gutterShadowStrength,
+              landingBlend: sp.landingBlend,
             );
             gl.bindBuffer(
               web.WebGL2RenderingContext.UNIFORM_BUFFER,
@@ -1349,6 +1362,10 @@ final class SlugEngineBackend {
                 curlShadow: sp.curlShadow,
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
+                spineX: sp.spineX,
+                invSpineBand: sp.invSpineBand,
+                gutterStrength: sp.gutterShadowStrength,
+                landingBlend: sp.landingBlend,
               );
               gl.bindBuffer(
                 web.WebGL2RenderingContext.UNIFORM_BUFFER,
@@ -1381,6 +1398,10 @@ final class SlugEngineBackend {
                 curlShadow: sp.curlShadow,
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
+                spineX: sp.spineX,
+                invSpineBand: sp.invSpineBand,
+                gutterStrength: sp.gutterShadowStrength,
+                landingBlend: sp.landingBlend,
               );
               gl.bindBuffer(
                 web.WebGL2RenderingContext.UNIFORM_BUFFER,
@@ -1566,7 +1587,15 @@ final class SlugEngineBackend {
     required int maxCachedMeshes,
   }) {
     final key = explicitCacheKey != null
-        ? (explicitCacheKey, lod, mirrorAxisX, inkColor.toARGB32(), _atlasEpoch)
+        ? (
+            explicitCacheKey,
+            lod,
+            contentOffset.dx,
+            contentOffset.dy,
+            mirrorAxisX,
+            inkColor.toARGB32(),
+            _atlasEpoch,
+          )
         : (
             identityHashCode(layout),
             layout.text.length,

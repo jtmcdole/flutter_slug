@@ -4,6 +4,7 @@ import 'package:slug_font/slug_font.dart';
 
 import 'deformer.dart';
 import 'glyph_motion.dart';
+import 'slug_camera.dart';
 import 'slug_engine_io.dart'
     if (dart.library.js_interop) 'slug_engine_web.dart';
 import 'slug_layer.dart';
@@ -128,6 +129,7 @@ final class SlugEngine {
     ui.Color? caretColor,
     double caretWidth = 2.0,
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     SlugTuning? tuning,
     SlugTelemetryController? telemetry,
   }) => _backend.renderFrame(
@@ -148,6 +150,7 @@ final class SlugEngine {
     caretColor: caretColor,
     caretWidth: caretWidth,
     isolateOutput: isolateOutput,
+    camera: camera,
     tuning: tuning ?? this.tuning,
     telemetry: telemetry,
   );
@@ -168,6 +171,7 @@ final class SlugEngine {
     required List<SlugLayer> layers,
     ui.Color backgroundColor = const ui.Color(0x00000000),
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     SlugTuning? tuning,
     SlugTelemetryController? telemetry,
   }) => _backend.renderLayers(
@@ -176,6 +180,7 @@ final class SlugEngine {
     layers: layers,
     backgroundColor: backgroundColor,
     isolateOutput: isolateOutput,
+    camera: camera,
     tuning: tuning ?? this.tuning,
     telemetry: telemetry,
   );

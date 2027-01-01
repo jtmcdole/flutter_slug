@@ -1,6 +1,7 @@
 /// @docImport 'slug_engine.dart';
 library;
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:slug_font/slug_font.dart';
@@ -86,6 +87,11 @@ final class SlugSubPassPlan {
     required this.sheetBorderWidth,
     required this.sheetBorderColor,
     required this.sheetStencil,
+    required this.spineX,
+    required this.invSpineBand,
+    required this.gutterShadowStrength,
+    required this.landingBlend,
+    required this.paperGrainIntensity,
     required this.decorations,
     required this.inkLayout,
     required this.inkColor,
@@ -137,6 +143,21 @@ final class SlugSubPassPlan {
 
   /// Stencil configuration for the sheet surface draw.
   final SlugStencilState sheetStencil;
+
+  /// X coordinate of the bound book spine for this page (`0.0` if unbound).
+  final double spineX;
+
+  /// Reciprocal of the gutter ambient-occlusion band width (`1 / (0.09 * W)`).
+  final double invSpineBand;
+
+  /// Gutter ambient occlusion strength in `0.0..1.0`.
+  final double gutterShadowStrength;
+
+  /// Smooth landing taper in `0.0..1.0` for `spineAnchored` overturned flaps.
+  final double landingBlend;
+
+  /// Zoom-adaptive procedural paper grain intensity in `0.0..1.0`.
+  final double paperGrainIntensity;
 
   /// Ordered selection highlight boxes and caret bar drawn through
   /// `surface_math.glsl` right behind [inkLayout] glyphs.
@@ -214,10 +235,24 @@ final class SlugRenderPlan {
     final opaquePasses = <SlugSubPassPlan>[];
     final higherOpaqueMasks = List<int>.filled(layers.length, 0);
     final castShadows = List<ResolvedCylinderFold?>.filled(layers.length, null);
+    final castShadowSides = List<SlugSpreadSide>.filled(layers.length, .none);
 
     var occludingMask = 0;
     var nextStencilBit = 0;
     ResolvedCylinderFold? activeOverlyingFold;
+    var activeOverlyingSide = SlugSpreadSide.none;
+
+    (double spineX, double invSpineBand, double gutterStrength) resolveSpread(
+      SlugLayer layer,
+      ui.Rect rect,
+    ) {
+      if (layer.spreadSide == .none || layer.gutterShadowStrength <= 0.0) {
+        return (0.0, 0.0, 0.0);
+      }
+      final spineX = layer.spreadSide == .left ? rect.right : rect.left;
+      final invBand = 1.0 / math.max(rect.width * 0.09, 1.0);
+      return (spineX, invBand, layer.gutterShadowStrength.clamp(0.0, 1.0));
+    }
 
     // Phase 1: Walk top-to-bottom to emit opaque stenciled layers front-to-back
     // and record higher-layer occluding masks + overlying cast shadows for all
@@ -228,19 +263,29 @@ final class SlugRenderPlan {
       final ownFold = ownFolds[i];
       higherOpaqueMasks[i] = occludingMask;
       castShadows[i] = activeOverlyingFold;
+      castShadowSides[i] = activeOverlyingSide;
 
       if (!layer.hasOpaqueSheet) {
         continue;
       }
 
+      final (spineX, invSpineBand, gutterStrength) = resolveSpread(layer, rect);
+      final grain = layer.paperGrainIntensity.clamp(0.0, 1.0);
+
       if (layer.deformer case final SlugCylinderFoldDeformer cyl
           when ownFold != null && ownFold.isActive) {
         // 1a. Overturned Flap (s > 0.5 * PI * R) — topmost sub-pass.
-        final flapSheetColor =
+        final rawFlapColor =
             layer.backSheetColor ??
             (layer.sheetColor != null
                 ? SlugUniformPacking.defaultBackSheetColor(layer.sheetColor!)
                 : null);
+        final flapSheetColor =
+            (rawFlapColor != null &&
+                layer.sheetColor != null &&
+                ownFold.landingBlend > 0.0)
+            ? ui.Color.lerp(rawFlapColor, layer.sheetColor!, ownFold.landingBlend)
+            : rawFlapColor;
 
         if (flapSheetColor != null && flapSheetColor.a >= 0.999) {
           final (sheetSt, inkSt, newMask, newBit) = _allocateOpaqueStencil(
@@ -296,6 +341,11 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: sheetSt,
+              spineX: spineX,
+              invSpineBand: invSpineBand,
+              gutterShadowStrength: gutterStrength,
+              landingBlend: ownFold.landingBlend,
+              paperGrainIntensity: grain,
               decorations: const [],
               inkLayout: flapLayout,
               inkColor: flapInkColor,
@@ -334,6 +384,11 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: sheetSt,
+              spineX: spineX,
+              invSpineBand: invSpineBand,
+              gutterShadowStrength: gutterStrength,
+              landingBlend: 0.0,
+              paperGrainIntensity: grain,
               decorations: frontDecors[i],
               inkLayout: layer.layout,
               inkColor: layer.inkColor,
@@ -371,6 +426,11 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: inkSt,
+              spineX: spineX,
+              invSpineBand: invSpineBand,
+              gutterShadowStrength: gutterStrength,
+              landingBlend: 0.0,
+              paperGrainIntensity: grain,
               decorations: frontDecors[i],
               inkLayout: layer.layout,
               inkColor: layer.inkColor,
@@ -385,6 +445,7 @@ final class SlugRenderPlan {
         }
 
         activeOverlyingFold = ownFold;
+        activeOverlyingSide = layer.spreadSide;
       } else {
         // Non-curling opaque sheet (flat, planar3D, curvedPanel, wave, or
         // inactive cylinderFold with progress == 0).
@@ -396,6 +457,13 @@ final class SlugRenderPlan {
         occludingMask = newMask;
         nextStencilBit = newBit;
 
+        final isOppositeSpreadHalf =
+            activeOverlyingFold != null &&
+            layer.receiveDropShadow &&
+            activeOverlyingSide != .none &&
+            layer.spreadSide != .none &&
+            layer.spreadSide != activeOverlyingSide;
+
         opaquePasses.add(
           SlugSubPassPlan(
             deformer: layer.deformer,
@@ -403,7 +471,7 @@ final class SlugRenderPlan {
             cylinderFold: ownFold,
             curlShadow: layer.receiveDropShadow ? activeOverlyingFold : null,
             curlActive: 0.0,
-            layerMode: 0.0,
+            layerMode: isOppositeSpreadHalf ? 1.0 : 0.0,
             sheetColor: sheetColor,
             sheetOpaque: true,
             sheetUsesGrid: layer.deformer.meshLod != .lod0Quad1x1,
@@ -411,6 +479,11 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: sheetSt,
+            spineX: spineX,
+            invSpineBand: invSpineBand,
+            gutterShadowStrength: gutterStrength,
+            landingBlend: 0.0,
+            paperGrainIntensity: grain,
             decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,
@@ -437,6 +510,8 @@ final class SlugRenderPlan {
       final rect = rects[i];
       final ownFold = ownFolds[i];
       final higherMask = higherOpaqueMasks[i];
+      final (spineX, invSpineBand, gutterStrength) = resolveSpread(layer, rect);
+      final grain = layer.paperGrainIntensity.clamp(0.0, 1.0);
       final st = higherMask == 0
           ? SlugStencilState.disabled
           : SlugStencilState(
@@ -465,6 +540,11 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: st,
+            spineX: spineX,
+            invSpineBand: invSpineBand,
+            gutterShadowStrength: gutterStrength,
+            landingBlend: 0.0,
+            paperGrainIntensity: grain,
             decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,
@@ -519,6 +599,11 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: st,
+              spineX: spineX,
+              invSpineBand: invSpineBand,
+              gutterShadowStrength: gutterStrength,
+              landingBlend: ownFold.landingBlend,
+              paperGrainIntensity: grain,
               decorations: const [],
               inkLayout: flapLayout,
               inkColor: flapInkColor,
@@ -532,14 +617,23 @@ final class SlugRenderPlan {
           );
         }
       } else {
+        final shadow = castShadows[i];
+        final shadowSide = castShadowSides[i];
+        final isOppositeSpreadHalf =
+            shadow != null &&
+            layer.receiveDropShadow &&
+            shadowSide != .none &&
+            layer.spreadSide != .none &&
+            layer.spreadSide != shadowSide;
+
         nonOpaquePasses.add(
           SlugSubPassPlan(
             deformer: layer.deformer,
             sheetRect: rect,
             cylinderFold: ownFold,
-            curlShadow: layer.receiveDropShadow ? castShadows[i] : null,
+            curlShadow: layer.receiveDropShadow ? shadow : null,
             curlActive: 0.0,
-            layerMode: 0.0,
+            layerMode: isOppositeSpreadHalf ? 1.0 : 0.0,
             sheetColor: layer.sheetColor,
             sheetOpaque: false,
             sheetUsesGrid: layer.deformer.meshLod != .lod0Quad1x1,
@@ -547,6 +641,11 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: st,
+            spineX: spineX,
+            invSpineBand: invSpineBand,
+            gutterShadowStrength: gutterStrength,
+            landingBlend: 0.0,
+            paperGrainIntensity: grain,
             decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,

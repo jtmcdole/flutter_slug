@@ -4,6 +4,7 @@ library;
 
 export 'src/deformer.dart';
 export 'src/glyph_motion.dart';
+export 'src/slug_camera.dart';
 export 'src/slug_engine.dart';
 export 'src/slug_layer.dart';
 export 'src/slug_scene.dart';

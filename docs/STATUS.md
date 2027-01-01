@@ -13,6 +13,7 @@ Last updated: 2026-12-31
 | Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Complete |
 | Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, `dart doc` validation, READMEs, release hardening | Complete |
 | Publish-Prep Step 1 | Deduplicate `.ttf` fonts into `packages/slug_test_fonts` and `harfbuzz.wasm` into `packages/slug_font`, verbatim license compliance + `LicenseRegistry`, `pub.dev` metadata / `CHANGELOG.md` / `.pubignore` | Complete |
+| Publish-Prep Step 2 | Promote book-grade typography (`SlugTextAlign`, `firstLineIndent`, `sliceLines`, `compose`), 2-up book spread + gutter AO + paper grain + `SlugCamera` into `slug_font` & `flutter_slug`, and port `../gpu_text` completely to `apps/maltese_reader` (253-page pressure test) | Complete |
 
 ## Step 1 Deliverables Checklist
 
@@ -122,6 +123,28 @@ Last updated: 2026-12-31
   - Added `CHANGELOG.md` (`0.1.0`), `repository` / `issue_tracker` metadata, `.pubignore` (excluding `test/`, `test_support/`, goldens, coverage, build artifacts), and self-contained `packages/slug_font/analysis_options.yaml`
   - Verified `dart analyze` (`0` issues), `slug_font` non-dev deps (zero Flutter/`dart:ui`), `dart doc --validate-links` (`0` warnings / `0` errors on both `slug_font` and `flutter_slug`), `slug_font` (`45/45` VM + `43/43` Chrome `dart2wasm`), `flutter_slug` (`48/48` Impeller `--enable-flutter-gpu`), `gallery_bench` (`3/3` CPU + `3/3` Impeller GPU + `flutter build web --wasm` with all 5 fonts, 4 licenses, `harfbuzz.wasm`, and 9 raw GLSL shaders in `build/web/assets/`), and `0` CRLF files
 
+## Publish-Prep Step 2 Deliverables Checklist
+
+- [x] **First-class library upgrades (`packages/slug_font` & `packages/flutter_slug`):**
+  - Added `enum SlugTextAlign { start, center, end, justify }`, `firstLineIndent` (without synthetic spaces, preserving exact UTF-16 `clusters`/`hitTest`/`caretForOffset`/`selectionBoxesForRange`), per-glyph `fontSize` on `SlugPositionedGlyph`, `SlugLayoutBlock`, `SlugParagraphLayout.sliceLines(...)`, and `SlugParagraphLayout.compose(...)` in `packages/slug_font` (`text_align_and_indent_test.dart`, 48/48 VM + 46/46 Chrome Wasm)
+  - Added `SlugCamera` (vertex-shader live-vector zoom/pan/fit with exact analytic Jacobians and zero mesh rebuilds), `SlugSpreadSide`, `spineAnchored` cylinder fold with smooth `t -> 1` landing taper, spine gutter ambient occlusion (`gutterShadowStrength`), cross-spine cast flap drop-shadow routing (`layerMode = 1.0`, `curlActive = 0.0` on opposite spread halves), zoom-adaptive `fwidth`-gated 2-octave procedural paper grain (`paperGrainIntensity` in `sheet_surface.frag`), and `SlugTextStyle` `textAlign`/`firstLineIndent` in `packages/flutter_slug`
+  - Synced `slug_web_shader_fallback.dart` byte-for-byte with all 9 GLSL shaders, verified identical `VertUniforms` (`192` bytes) and `*FragUniforms` reflection across all 4 pipelines, updated `docs/spec/01_public_api.md`, and added `step6_two_up_spread_test.dart` + `step6_two_up_book_spread.png` golden
+  - Hardened native `SlugEngineBackend` (`slug_engine_io.dart`) with a 4-frame `_inFlightResources` / `_inFlightRetainedDisposals` retention ring, dedicated `DeviceBuffer` uploads for `decor_quad` geometry, and wall-time/byte-budget gated `HostBuffer.reset()`, eliminating an intermittent Windows `flutter_tester.exe` `0xC0000005` race during rapid synthetic tab-switch pumps (`apps/gallery_bench` Impeller GPU passes **5/5 consecutive runs**)
+- [x] **Full port of `../gpu_text` to `apps/maltese_reader` (zero custom engine plumbing):**
+  - Registered `apps/maltese_reader` in root `pubspec.yaml` workspace depending only on `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, and `material_ui` (zero direct `flutter_gpu`, `harfbuzz_ffi`, `dart:ffi`, WebGL2, or custom shaders; zero duplicated `.ttf` or `.wasm` files)
+  - Bundled Dashiell Hammett's 1930 US public-domain *The Maltese Falcon* HTML corpus (`assets/corpus/maltese_falcon.html`, Unix LF), `CorpusLoader`, chunked `BookPaginator` (`253` pages, `20` chapters, `363,705` chars, `367,613` glyphs, `84` unique glyphs through `SlugTextLayout.layout` + `SlugParagraphLayout.compose`), `ReaderSceneBuilder` (`1-up` and `2-up` spreads), `PageTurnQueue` rapid spring chaining (`280 -> 3000` stiffness), interactive pointer drag/wheel/keyboard curls, page scrubber & chapter jump, `1x`/`2.5x`/`6x` crispness zoom + pan lens, `SlugDebugOverlayMode` menu, `autoRetained` `0`-GPU-draw idle sleep, `ReaderBenchmarkRunner` 600-frame sweep HUD, and verbatim `LicenseRegistry` registration
+  - Updated `.github/workflows/ci.yml` to test and build `apps/maltese_reader` (CPU, Linux Impeller GPU via `xvfb-run`, and Web Wasm) and added dual GitHub Pages build scripts (`tool/build_pages.sh`, `tool/build_pages.ps1`) serving `apps/maltese_reader` at `/flutter_slug/` and `apps/gallery_bench` at `/flutter_slug/studio/`
+
+## Publish-Prep Step 2 Full-Novel & Verification Metrics (Windows x64, Impeller `flutter_gpu`)
+
+| Gate / Suite | Observed Result | Bounds / Target |
+| :--- | :--- | :--- |
+| Full-novel pagination (*The Maltese Falcon*, 20 chapters) | `253` pages, `363,705` chars, `367,613` glyphs, `84` unique glyphs; `486–700 ms` total (`1.92–2.77 ms/pg`) | 100% via `SlugTextLayout.layout` (`justify` + `firstLineIndent`) + `SlugParagraphLayout.compose` |
+| `apps/maltese_reader` Impeller GPU multi-spread curl sweep (`1280x578`, 4 spreads, 2-up) | `134.4–260.8 fps`, `cpuEncode p50 = 0.34–0.73 ms`, **`meshBuild p99 = 0.000 ms`**, `avgDraws = 7.5`, `ring = 4`, `stencil = 1`, `meshes = 18` | `ring <= 4`, `stencil <= 1`, `meshes <= 24`, zero steady-state mesh rebuilds |
+| `apps/maltese_reader` idle sleep (`autoRetained`) | Promotes resting flat spread to `retainedCache (0 GPU draws)` | `0` GPU draws while reading a settled page |
+| Duplication, leak & hygiene gates | `git ls-files '*.ttf'` = `5`; `git ls-files '*.wasm'` = `1`; `0` custom engine leaks in `apps/maltese_reader/lib`; `0` CRLF files; `0` `_tmp_*`/`_diag_*` files | Strict zero duplication and LF-only hygiene |
+| Full Verification Matrix | `dart analyze`: `0` issues; `slug_font`: `48/48` VM + `46/46` Chrome Wasm + `dart doc` (`0` warnings); `flutter_slug`: `52/52` Impeller `--enable-flutter-gpu` + `dart doc` (`0` warnings); `gallery_bench`: `3/3` CPU + **5/5 consecutive** Impeller GPU (`3/3`) + `flutter build web --wasm` (`50.8s`); `maltese_reader`: `3/3` CPU + `3/3` Impeller GPU + `flutter build web --wasm` (`47.0s`) | Both Web Wasm builds ship all 9 raw GLSL shaders + `harfbuzz.wasm` + canonical `slug_test_fonts` (zero `.shaderbundle` on Web). Note: Windows `flutter test --platform chrome --wasm` hits Flutter 3.50's known `flutter.js` iframe host stall (CI Linux runs Chrome Wasm goldens). |
+
 ## Review Gate
 
-Publish-Prep Step 1 is complete and verified. Paused for review before porting `../gpu_text` in Publish-Prep Step 2.
+Publish-Prep Step 2 is complete and verified. Paused for user review before publishing / Step 3.

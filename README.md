@@ -27,6 +27,7 @@ flowchart LR
 | [packages/flutter_slug](packages/flutter_slug/README.md) | GPU renderers, single-source GLSL shaders, 5 geometric deformers, per-cluster motion, `SlugText` / `SlugScene` widgets, and telemetry | `slug_font`, `flutter`, `flutter_gpu`, `flutter_gpu_shaders`, `vector_math`, `web` |
 | [packages/slug_test_fonts](packages/slug_test_fonts/README.md) | Internal workspace-only pure-Dart package holding the single canonical copy of all 5 test/showcase `.ttf` fonts and verbatim license texts (`publish_to: none`) | None (zero Flutter SDK) |
 | `apps/gallery_bench` | Four-tab interactive showcase studio and 600-frame Perfetto benchmark runner | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
+| `apps/maltese_reader` | Real-world 253-page *The Maltese Falcon* GPU book reader (1-up/2-up spreads, rapid `PageTurnQueue`, 6x zoom inspector, 600-frame sweep) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
 
 ## Quickstart
 
@@ -141,21 +142,38 @@ Four hardware invariants keep rendering consistent across Vulkan, Metal, ANGLE/D
 3. Native `flutter_gpu` renderers use a bounded 4-slot `StorageMode.devicePrivate` color ring (never `GpuImageSurface`) and dispose transient `ui.Image` handles right after `Canvas.drawImageRect`. Retained surfaces render into dedicated widget-owned textures that never alias the ring.
 4. Both backends pack two 4096-wide atlases. `u_curveTex` (`RGBA32F`) stores two consecutive texels per quadratic Bezier without row wrapping. `u_bandTex` (`RGBA8` UNorm) packs two little-endian `uint16` values per texel.
 
-## Running the Interactive Studio (`apps/gallery_bench`)
+## Running the Sample Applications
 
-Native desktop targets require Impeller and `flutter_gpu`:
+Native desktop targets require Impeller and `flutter_gpu`. Web targets compile to WebAssembly with zero `PlatformView` elements and load `harfbuzz.wasm` plus raw GLSL shaders automatically.
+
+### 253-Page Book Reader (`apps/maltese_reader`)
+
+Paginates and renders Dashiell Hammett's full *The Maltese Falcon* (1930, US public domain; ~253 pages / 363,705 characters) through `SlugTextLayout.layout` (`SlugTextAlign.justify`, `firstLineIndent`, multi-size `SlugParagraphLayout.compose`), spine-anchored 2-up book spreads with gutter AO and procedural paper grain, `PageTurnQueue` rapid spring chaining, `SlugCamera` 1x/2.5x/6x live-vector zoom, `autoRetained` 0-draw idle sleep, and a 600-frame curl benchmark sweep.
+
+```bash
+cd apps/maltese_reader
+flutter run --enable-impeller --enable-flutter-gpu
+flutter run -d chrome --wasm
+```
+
+### Interactive Showcase Studio (`apps/gallery_bench`)
 
 ```bash
 cd apps/gallery_bench
 flutter run --enable-impeller --enable-flutter-gpu
+flutter run -d chrome --wasm
 ```
 
-Web targets compile to WebAssembly with zero `PlatformView` elements and load `harfbuzz.wasm` plus raw GLSL shaders automatically:
+### Dual GitHub Pages Deployment
+
+The helper scripts [tool/build_pages.sh](tool/build_pages.sh) (Linux/macOS) and [tool/build_pages.ps1](tool/build_pages.ps1) (Windows) build both WebAssembly apps into a single `build/pages/` tree:
+
+- Root (`--base-href "/flutter_slug/"`): `apps/maltese_reader` served at `https://jtmcdole.github.io/flutter_slug/`
+- Studio (`--base-href "/flutter_slug/studio/"`): `apps/gallery_bench` served at `https://jtmcdole.github.io/flutter_slug/studio/`
 
 ```bash
-cd apps/gallery_bench
-flutter run -d chrome --wasm
-flutter build web --wasm
+./tool/build_pages.sh          # Linux / macOS
+.\tool\build_pages.ps1         # Windows PowerShell
 ```
 
 ## Verification and CI Commands
@@ -168,6 +186,7 @@ dart analyze
 (cd packages/flutter_slug && flutter test --enable-impeller --enable-flutter-gpu)
 (cd packages/flutter_slug && flutter test --platform chrome --wasm)
 (cd apps/gallery_bench && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
+(cd apps/maltese_reader && flutter test && flutter test --enable-impeller --enable-flutter-gpu && flutter build web --wasm)
 ```
 
 On Windows hosts, chain PowerShell commands with `;` instead of `&&`. Cross-GPU golden tests use `SlugGoldenComparator` (`maxChannelDelta <= 4`, `diffRatio <= 0.0015`) so Vulkan Lavapipe, ANGLE/D3D11, Metal, and Chrome WebGL2 pass without sub-pixel flakiness. See [docs/spec/01_public_api.md](docs/spec/01_public_api.md) and [docs/spec/02_golden_and_perf_gates.md](docs/spec/02_golden_and_perf_gates.md) for the full API contract and benchmark gates.

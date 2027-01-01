@@ -25,6 +25,8 @@ final class SlugTextStyle {
     this.lineHeight,
     this.letterSpacing = 0.0,
     this.colorPaletteIndex = 0,
+    this.textAlign = .start,
+    this.firstLineIndent = 0.0,
   }) : fontChain = _resolveChain(font, fontChain),
        variations = List<SlugFontVariation>.unmodifiable(variations) {
     if (!fontSize.isFinite || fontSize <= 0.0) {
@@ -53,6 +55,13 @@ final class SlugTextStyle {
         colorPaletteIndex,
         'colorPaletteIndex',
         'Must be non-negative.',
+      );
+    }
+    if (!firstLineIndent.isFinite || firstLineIndent < 0.0) {
+      throw ArgumentError.value(
+        firstLineIndent,
+        'firstLineIndent',
+        'Must be finite and non-negative.',
       );
     }
   }
@@ -100,4 +109,10 @@ final class SlugTextStyle {
 
   /// Active OpenType `CPAL` palette index for `COLRv0`/`COLRv1` color emojis.
   final int colorPaletteIndex;
+
+  /// Horizontal line alignment (`start`, `center`, `end`, or `justify`).
+  final SlugTextAlign textAlign;
+
+  /// First-line paragraph indentation in logical pixels (`>= 0.0`).
+  final double firstLineIndent;
 }

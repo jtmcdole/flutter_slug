@@ -3,12 +3,13 @@
 const float PI = 3.14159265358979323846;
 
 uniform SheetFragUniforms {
-  vec4 u_sheetColor;  // (r, g, b, a) unpremultiplied base sheet color
-  vec4 u_borderColor; // (r, g, b, a) unpremultiplied border color
-  vec4 u_sheetRect;   // (rectX, rectY, rectW, rectH)
-  vec4 u_sheetStyle;  // (cornerRadius, borderWidth, shadingStrength, specularIntensity)
-  vec4 u_curlGeom;    // (foldOriginX, foldOriginY, dirX, dirY)
-  vec4 u_curlParams;  // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_sheetColor;   // (r, g, b, a) unpremultiplied base sheet color
+  vec4 u_borderColor;  // (r, g, b, a) unpremultiplied border color
+  vec4 u_sheetRect;    // (rectX, rectY, rectW, rectH)
+  vec4 u_sheetStyle;   // (cornerRadius, borderWidth, shadingStrength, specularIntensity)
+  vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_spreadParams; // (spineX, gutterStrength, landingBlend, paperGrainIntensity)
 } u_sheetFrag;
 
 in vec2 v_localPos;
@@ -17,7 +18,27 @@ in float v_curlS;
 
 out vec4 frag_color;
 
-float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+float paperHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float smoothPaperNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = paperHash(i);
+  float b = paperHash(i + vec2(1.0, 0.0));
+  float c = paperHash(i + vec2(0.0, 1.0));
+  float d = paperHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float computeCurlShadow(
+  vec2 localPos,
+  vec4 curlGeom,
+  vec4 curlParams,
+  float landingBlend
+) {
   float R = max(curlParams.x, 1.0);
   float curlActive = curlParams.y;
   float layerMode = curlParams.z;
@@ -59,7 +80,8 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
     } else {
       float piR = PI * R;
       float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
-      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      float rollShadow = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      result = mix(rollShadow, 1.0, landingBlend);
     }
   }
   return result;
@@ -68,6 +90,7 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
 void main() {
   // Hoist screen-space derivatives to top of main() before any conditional discard.
   vec2 localFw = fwidth(v_localPos);
+  float pxPerPage = 1.0 / max(max(localFw.x, localFw.y), 1e-4);
 
   vec2 halfSize = max(u_sheetFrag.u_sheetRect.zw * 0.5, vec2(0.5));
   vec2 center = u_sheetFrag.u_sheetRect.xy + halfSize;
@@ -103,6 +126,25 @@ void main() {
   float shadingStrength = clamp(u_sheetFrag.u_sheetStyle.z, 0.0, 1.0);
   float specularIntensity = clamp(u_sheetFrag.u_sheetStyle.w, 0.0, 1.0);
 
+  float spineX = u_sheetFrag.u_spreadParams.x;
+  float gutterStrength = clamp(u_sheetFrag.u_spreadParams.y, 0.0, 1.0);
+  float landingBlend = clamp(u_sheetFrag.u_spreadParams.z, 0.0, 1.0);
+  float paperGrainIntensity = clamp(u_sheetFrag.u_spreadParams.w, 0.0, 1.0);
+
+  if (paperGrainIntensity > 0.001) {
+    // Smooth Hermite bilinear 2-octave paper fiber grain anchored to sheet
+    // coordinates: coarse weave stays block-free at 1x..6x; fine paper tooth
+    // fades in only when zoomed so 1x curls remain shimmer-free.
+    vec2 sheetPos = v_localPos - u_sheetFrag.u_sheetRect.xy;
+    float coarseGrain = smoothPaperNoise(sheetPos * 0.45);
+    float fineWeight = smoothstep(1.2, 4.0, pxPerPage);
+    float fineGrain = (fineWeight > 0.001)
+      ? smoothPaperNoise(sheetPos * 2.2)
+      : 0.5;
+    float grain = mix(coarseGrain, fineGrain, 0.45 * fineWeight);
+    baseRgb *= mix(1.0, 0.992 + 0.016 * grain, paperGrainIntensity);
+  }
+
   if (borderW > 0.001 && u_sheetFrag.u_borderColor.a > 0.001) {
     float edgePx = max(max(localFw.x, localFw.y), 0.5);
     float borderMask = smoothstep(-borderW - edgePx, -borderW + edgePx * 0.25, sdf);
@@ -113,8 +155,12 @@ void main() {
     );
   }
 
+  float sheetW = max(u_sheetFrag.u_sheetRect.z, 1.0);
+  float spineT = clamp(abs(v_localPos.x - spineX) / (sheetW * 0.09), 0.0, 1.0);
+  float spineAO = mix(1.0 - 0.14 * gutterStrength, 1.0, spineT * spineT * (3.0 - 2.0 * spineT));
+
   vec3 litRgb = baseRgb;
-  if (maxCurlS > 0.5) {
+  if (maxCurlS > 0.5 || gutterStrength > 0.001) {
     vec3 N = normalize(v_normal);
     if (layerMode > 1.5) {
       N = -N;
@@ -125,21 +171,29 @@ void main() {
     float shadow = computeCurlShadow(
       v_localPos,
       u_sheetFrag.u_curlGeom,
-      u_sheetFrag.u_curlParams
+      u_sheetFrag.u_curlParams,
+      landingBlend
     );
+    float versoFactor = (layerMode > 1.5 && gutterStrength > 0.001)
+      ? mix(0.94, 1.0, landingBlend)
+      : 1.0;
 
     float ridgeSheen = 0.0;
     if (curlActive > 0.5 && layerMode > 1.5 && v_curlS < PI * R) {
       float theta = clamp(v_curlS / R, 0.5 * PI, PI);
       float crest = sin((theta - 0.5 * PI) * 2.0);
-      ridgeSheen = max(crest, 0.0) * 0.038;
+      ridgeSheen = max(crest, 0.0) * 0.038 * (1.0 - landingBlend);
     }
 
     float edgeShade = (borderW <= 0.001)
       ? mix(0.93, 1.0, smoothstep(0.0, 2.5, -sdf))
       : 1.0;
 
-    litRgb = clamp(baseRgb * (diffuse * shadow + ridgeSheen) * edgeShade, 0.0, 1.0);
+    litRgb = clamp(
+      baseRgb * (diffuse * spineAO * versoFactor * shadow + ridgeSheen) * edgeShade,
+      0.0,
+      1.0
+    );
   } else if (shadingStrength > 0.001 || specularIntensity > 0.001) {
     vec3 N = normalize(v_normal);
     if (N.z < 0.0) {

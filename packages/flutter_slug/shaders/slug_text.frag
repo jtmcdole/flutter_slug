@@ -6,6 +6,7 @@ uniform SlugFragUniforms {
   vec4 u_renderParams; // (opticalStemBoost, specularIntensity, debugOverlay, shadingStrength)
   vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
   vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_spreadParams; // (spineX, invSpineBand, gutterStrength, landingBlend)
 } u_frag;
 
 uniform sampler2D u_curveTex; // RGBA32F, width 4096
@@ -263,7 +264,12 @@ vec4 evalGradientPaint(int paintKind, int descBase, int extendMode, vec2 emojiCo
   return gradColor;
 }
 
-float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+float computeCurlShadow(
+  vec2 localPos,
+  vec4 curlGeom,
+  vec4 curlParams,
+  float landingBlend
+) {
   float R = max(curlParams.x, 1.0);
   float curlActive = curlParams.y;
   float layerMode = curlParams.z;
@@ -305,7 +311,8 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
     } else {
       float piR = PI * R;
       float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
-      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      float rollShadow = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      result = mix(rollShadow, 1.0, landingBlend);
     }
   }
   return result;
@@ -461,6 +468,13 @@ void main() {
   int debugMode = int(round(u_frag.u_renderParams.z));
   float shadingStrength = clamp(u_frag.u_renderParams.w, 0.0, 1.0);
 
+  float spineX = u_frag.u_spreadParams.x;
+  float invSpineBand = u_frag.u_spreadParams.y;
+  float gutterStrength = clamp(u_frag.u_spreadParams.z, 0.0, 1.0);
+  float landingBlend = clamp(u_frag.u_spreadParams.w, 0.0, 1.0);
+  float spineT = clamp(abs(v_localPos.x - spineX) * invSpineBand, 0.0, 1.0);
+  float spineAO = mix(1.0 - 0.14 * gutterStrength, 1.0, spineT * spineT * (3.0 - 2.0 * spineT));
+
   // Use if/else rather than early return so SPIRV-Cross never wraps main()
   // in a do { ... break; } while (false) loop (preserves ANGLE/D3D11 fwidth).
   if (debugMode == 2) {
@@ -505,7 +519,7 @@ void main() {
       }
 
       if (paintPremul.a > 1e-5) {
-        if (maxCurlS > 0.5) {
+        if (maxCurlS > 0.5 || gutterStrength > 0.001) {
           vec3 baseRgb = paintPremul.rgb / paintPremul.a;
           vec3 N = normalize(v_normal);
           if (layerMode > 1.5) {
@@ -514,8 +528,16 @@ void main() {
           vec3 L = normalize(vec3(0.06, -0.14, 0.988));
           float ndotl = clamp(dot(N, L), 0.0, 1.0);
           float diffuse = 0.74 + 0.26 * ndotl;
-          float shadow = computeCurlShadow(v_localPos, u_frag.u_curlGeom, u_frag.u_curlParams);
-          float light = diffuse * shadow;
+          float shadow = computeCurlShadow(
+            v_localPos,
+            u_frag.u_curlGeom,
+            u_frag.u_curlParams,
+            landingBlend
+          );
+          float versoFactor = (layerMode > 1.5 && gutterStrength > 0.001)
+            ? mix(0.94, 1.0, landingBlend)
+            : 1.0;
+          float light = diffuse * spineAO * versoFactor * shadow;
           vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light), 0.0, 1.0);
           paintPremul.rgb = litRgb * paintPremul.a;
         } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {

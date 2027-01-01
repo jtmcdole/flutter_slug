@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'deformer.dart';
 import 'glyph_motion.dart';
 import 'slug_cache_overlay.dart';
+import 'slug_camera.dart';
 import 'slug_engine.dart';
 import 'slug_layer.dart';
 import 'telemetry.dart';
@@ -25,6 +26,7 @@ final class SlugScene extends StatefulWidget {
   SlugScene({
     required List<SlugLayer> layers,
     this.backgroundColor = const Color(0x00000000),
+    this.camera = const .identity(),
     this.tuning = .autoRetained,
     this.telemetry,
     this.engine,
@@ -36,6 +38,9 @@ final class SlugScene extends StatefulWidget {
 
   /// Clear color behind all layers in this scene.
   final Color backgroundColor;
+
+  /// Optional camera zoom and focus center applied directly in vertex shaders.
+  final SlugCamera camera;
 
   /// Caching policy, band count, ring size, and debug overlay configuration.
   final SlugTuning tuning;
@@ -56,6 +61,7 @@ final class _SlugSceneRetainedBox {
   SlugEngine? ownerEngine;
   List<SlugLayer>? layers;
   Color? backgroundColor;
+  SlugCamera? camera;
   SlugTuning? tuning;
   Size? size;
   double? dpr;
@@ -69,6 +75,7 @@ final class _SlugSceneRetainedBox {
     required SlugEngine engine,
     required List<SlugLayer> nextLayers,
     required Color nextBackgroundColor,
+    required SlugCamera nextCamera,
     required SlugTuning nextTuning,
     required Size nextSize,
     required double nextDpr,
@@ -81,6 +88,7 @@ final class _SlugSceneRetainedBox {
     ownerEngine = engine;
     layers = nextLayers;
     backgroundColor = nextBackgroundColor;
+    camera = nextCamera;
     tuning = nextTuning;
     size = nextSize;
     dpr = nextDpr;
@@ -96,6 +104,7 @@ final class _SlugSceneRetainedBox {
     ownerEngine = null;
     layers = null;
     backgroundColor = null;
+    camera = null;
     tuning = null;
     size = null;
     dpr = null;
@@ -138,6 +147,7 @@ final class _SlugSceneState extends State<SlugScene> {
       }
     }
     if (oldWidget.backgroundColor != widget.backgroundColor ||
+        oldWidget.camera != widget.camera ||
         oldWidget.tuning != widget.tuning ||
         !_layersEqual(oldWidget.layers, widget.layers)) {
       _retainedCache.invalidate();
@@ -194,6 +204,9 @@ final class _SlugSceneState extends State<SlugScene> {
           x.versoMeshCacheKey != y.versoMeshCacheKey ||
           x.motion != y.motion ||
           x.receiveDropShadow != y.receiveDropShadow ||
+          x.spreadSide != y.spreadSide ||
+          x.gutterShadowStrength != y.gutterShadowStrength ||
+          x.paperGrainIntensity != y.paperGrainIntensity ||
           x.selection != y.selection ||
           x.selectionColor != y.selectionColor ||
           x.caretOffset != y.caretOffset ||
@@ -236,6 +249,7 @@ final class _SlugSceneState extends State<SlugScene> {
         engine: engine,
         layers: widget.layers,
         backgroundColor: widget.backgroundColor,
+        camera: widget.camera,
         tuning: widget.tuning,
         telemetry: widget.telemetry,
         devicePixelRatio: dpr,
@@ -250,6 +264,7 @@ final class _SlugScenePainter extends CustomPainter {
     required this.engine,
     required this.layers,
     required this.backgroundColor,
+    required this.camera,
     required this.tuning,
     required this.telemetry,
     required this.devicePixelRatio,
@@ -259,6 +274,7 @@ final class _SlugScenePainter extends CustomPainter {
   final SlugEngine engine;
   final List<SlugLayer> layers;
   final Color backgroundColor;
+  final SlugCamera camera;
   final SlugTuning tuning;
   final SlugTelemetryController? telemetry;
   final double devicePixelRatio;
@@ -290,6 +306,7 @@ final class _SlugScenePainter extends CustomPainter {
         retainedCache.layers != null &&
         _SlugSceneState._layersEqual(retainedCache.layers!, layers) &&
         retainedCache.backgroundColor == backgroundColor &&
+        retainedCache.camera == camera &&
         retainedCache.tuning == tuning &&
         retainedCache.size == size &&
         retainedCache.dpr == devicePixelRatio &&
@@ -336,6 +353,7 @@ final class _SlugScenePainter extends CustomPainter {
       layers: layers,
       backgroundColor: backgroundColor,
       isolateOutput: canRetain,
+      camera: camera,
       tuning: renderTuning,
       telemetry: telemetry,
     );
@@ -347,6 +365,7 @@ final class _SlugScenePainter extends CustomPainter {
         engine: engine,
         nextLayers: layers,
         nextBackgroundColor: backgroundColor,
+        nextCamera: camera,
         nextTuning: tuning,
         nextSize: size,
         nextDpr: devicePixelRatio,
@@ -405,6 +424,7 @@ final class _SlugScenePainter extends CustomPainter {
     }
     return oldDelegate.engine != engine ||
         oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.camera != camera ||
         oldDelegate.tuning != tuning ||
         oldDelegate.telemetry != telemetry ||
         oldDelegate.devicePixelRatio != devicePixelRatio ||

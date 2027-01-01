@@ -6,6 +6,7 @@ uniform SpriteFragUniforms {
   vec4 u_spriteParams; // (specularIntensity, shadingStrength, debugOverlay, reserved)
   vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
   vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_spreadParams; // (spineX, invSpineBand, gutterStrength, landingBlend)
 } u_spriteFrag;
 
 uniform sampler2D u_spriteAtlas; // Premultiplied RGBA8, linear filtered
@@ -19,7 +20,12 @@ flat in vec4 v_tint;
 
 out vec4 frag_color;
 
-float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+float computeCurlShadow(
+  vec2 localPos,
+  vec4 curlGeom,
+  vec4 curlParams,
+  float landingBlend
+) {
   float R = max(curlParams.x, 1.0);
   float curlActive = curlParams.y;
   float layerMode = curlParams.z;
@@ -61,7 +67,8 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
     } else {
       float piR = PI * R;
       float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
-      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      float rollShadow = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      result = mix(rollShadow, 1.0, landingBlend);
     }
   }
   return result;
@@ -96,13 +103,20 @@ void main() {
   int debugMode = int(round(u_spriteFrag.u_spriteParams.z));
   float keepReserved = u_spriteFrag.u_spriteParams.w * 0.0;
 
+  float spineX = u_spriteFrag.u_spreadParams.x;
+  float invSpineBand = u_spriteFrag.u_spreadParams.y;
+  float gutterStrength = clamp(u_spriteFrag.u_spreadParams.z, 0.0, 1.0);
+  float landingBlend = clamp(u_spriteFrag.u_spreadParams.w, 0.0, 1.0);
+  float spineT = clamp(abs(v_localPos.x - spineX) * invSpineBand, 0.0, 1.0);
+  float spineAO = mix(1.0 - 0.14 * gutterStrength, 1.0, spineT * spineT * (3.0 - 2.0 * spineT));
+
   if (debugMode == 3) {
     // Additive overdraw fragment touch count for sprite quads.
     frag_color = vec4(0.18 + keepReserved, 0.055, 0.02, 0.22);
   } else {
     vec4 spriteOut = vec4(0.0);
     if (premul.a > 0.001) {
-      if (maxCurlS > 0.5) {
+      if (maxCurlS > 0.5 || gutterStrength > 0.001) {
         vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
         vec3 N = normalize(v_normal);
         if (layerMode > 1.5) {
@@ -114,9 +128,13 @@ void main() {
         float shadow = computeCurlShadow(
           v_localPos,
           u_spriteFrag.u_curlGeom,
-          u_spriteFrag.u_curlParams
+          u_spriteFrag.u_curlParams,
+          landingBlend
         );
-        float light = diffuse * shadow;
+        float versoFactor = (layerMode > 1.5 && gutterStrength > 0.001)
+          ? mix(0.94, 1.0, landingBlend)
+          : 1.0;
+        float light = diffuse * spineAO * versoFactor * shadow;
         vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light) + vec3(keepReserved), 0.0, 1.0);
         premul.rgb = litRgb * premul.a;
       } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {

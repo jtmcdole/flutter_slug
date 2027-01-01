@@ -491,9 +491,7 @@ abstract final class SlugMeshBuilder {
     final mirrored = mirrorAxisX != null;
     final mirrorSignX = mirrored ? -1.0 : 1.0;
 
-    final fontSize = layout.fontSize;
-    final invFontSize = 1.0 / fontSize;
-    final signedInvFontSize = mirrorSignX * invFontSize;
+    final defaultFontSize = layout.fontSize;
     final inkR = inkColor.r;
     final inkG = inkColor.g;
     final inkB = inkColor.b;
@@ -521,6 +519,8 @@ abstract final class SlugMeshBuilder {
 
     void emitVectorQuad({
       required SlugGlyphEntry entry,
+      required double glyphFontSize,
+      required double signedInvFontSize,
       required double originX,
       required double originY,
       required double clusterIndex,
@@ -545,10 +545,10 @@ abstract final class SlugMeshBuilder {
       final spanX = maxX - minX;
       final spanY = minY - maxY;
 
-      final uLocalX = mirrorSignX * clipTransform.xx * fontSize;
-      final uLocalY = -clipTransform.yx * fontSize;
-      final vLocalX = mirrorSignX * clipTransform.xy * fontSize;
-      final vLocalY = -clipTransform.yy * fontSize;
+      final uLocalX = mirrorSignX * clipTransform.xx * glyphFontSize;
+      final uLocalY = -clipTransform.yx * glyphFontSize;
+      final vLocalX = mirrorSignX * clipTransform.xy * glyphFontSize;
+      final vLocalY = -clipTransform.yy * glyphFontSize;
 
       final bScaleX = entry.bandScaleX;
       final bScaleY = entry.bandScaleY;
@@ -576,9 +576,9 @@ abstract final class SlugMeshBuilder {
           final dilateX = col == 0 ? -1.0 : (col == cols ? 1.0 : 0.0);
 
           final (emojiX, emojiY) = clipTransform.transformPoint(emX, emY);
-          final rawLocalX = originX + emojiX * fontSize;
+          final rawLocalX = originX + emojiX * glyphFontSize;
           final localX = mirrored ? (mirrorAxisX - rawLocalX) : rawLocalX;
-          final localY = originY - emojiY * fontSize;
+          final localY = originY - emojiY * glyphFontSize;
 
           vecVerts.add36(
             localX,
@@ -646,6 +646,9 @@ abstract final class SlugMeshBuilder {
 
     final clusters = layout.clusters;
     for (final placed in layout.glyphs) {
+      final fontSize = placed.fontSize ?? defaultFontSize;
+      final invFontSize = 1.0 / fontSize;
+      final signedInvFontSize = mirrorSignX * invFontSize;
       final originX = contentOffset.dx + placed.x + placed.xOffset;
       final originY = contentOffset.dy + placed.baselineY - placed.yOffset;
       final cIdx = placed.clusterIndex;
@@ -670,6 +673,8 @@ abstract final class SlugMeshBuilder {
           visibleLayoutGlyphs++;
           emitVectorQuad(
             entry: entry,
+            glyphFontSize: fontSize,
+            signedInvFontSize: signedInvFontSize,
             originX: originX,
             originY: originY,
             clusterIndex: cIdxF,
@@ -710,6 +715,8 @@ abstract final class SlugMeshBuilder {
             }
             emitVectorQuad(
               entry: entry,
+              glyphFontSize: fontSize,
+              signedInvFontSize: signedInvFontSize,
               originX: originX,
               originY: originY,
               clusterIndex: cIdxF,
@@ -765,6 +772,8 @@ abstract final class SlugMeshBuilder {
                   }
                   emitVectorQuad(
                     entry: entry,
+                    glyphFontSize: fontSize,
+                    signedInvFontSize: signedInvFontSize,
                     originX: originX,
                     originY: originY,
                     clusterIndex: cIdxF,
@@ -789,6 +798,8 @@ abstract final class SlugMeshBuilder {
                   final desc = paintTable.registerLinearGradient(lin);
                   emitVectorQuad(
                     entry: entry,
+                    glyphFontSize: fontSize,
+                    signedInvFontSize: signedInvFontSize,
                     originX: originX,
                     originY: originY,
                     clusterIndex: cIdxF,
@@ -813,6 +824,8 @@ abstract final class SlugMeshBuilder {
                   final desc = paintTable.registerRadialGradient(rad);
                   emitVectorQuad(
                     entry: entry,
+                    glyphFontSize: fontSize,
+                    signedInvFontSize: signedInvFontSize,
                     originX: originX,
                     originY: originY,
                     clusterIndex: cIdxF,
@@ -837,6 +850,8 @@ abstract final class SlugMeshBuilder {
                   final desc = paintTable.registerSweepGradient(swp);
                   emitVectorQuad(
                     entry: entry,
+                    glyphFontSize: fontSize,
+                    signedInvFontSize: signedInvFontSize,
                     originX: originX,
                     originY: originY,
                     clusterIndex: cIdxF,

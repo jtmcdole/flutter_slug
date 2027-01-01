@@ -13,6 +13,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import 'deformer.dart';
 import 'glyph_motion.dart';
+import 'slug_camera.dart';
 import 'slug_layer.dart';
 import 'slug_mesh_builder.dart';
 import 'slug_motion_table.dart';
@@ -72,6 +73,7 @@ VertUniformOffsets _reflectVertOffsets(gpu.UniformSlot slot) {
     deformerExtra: slot.getMemberOffsetInBytes('u_deformerExtra') ?? 112,
     sheetRect: slot.getMemberOffsetInBytes('u_sheetRect') ?? 128,
     motionHeader: slot.getMemberOffsetInBytes('u_motionHeader') ?? 144,
+    camera: slot.getMemberOffsetInBytes('u_camera') ?? 160,
   );
 }
 
@@ -82,6 +84,7 @@ SlugFragUniformOffsets _reflectSlugFragOffsets(gpu.UniformSlot slot) {
     renderParams: slot.getMemberOffsetInBytes('u_renderParams') ?? 0,
     curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 16,
     curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 32,
+    spreadParams: slot.getMemberOffsetInBytes('u_spreadParams') ?? 48,
   );
 }
 
@@ -92,6 +95,7 @@ SpriteFragUniformOffsets _reflectSpriteFragOffsets(gpu.UniformSlot slot) {
     spriteParams: slot.getMemberOffsetInBytes('u_spriteParams') ?? 0,
     curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 16,
     curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 32,
+    spreadParams: slot.getMemberOffsetInBytes('u_spreadParams') ?? 48,
   );
 }
 
@@ -102,6 +106,7 @@ DecorFragUniformOffsets _reflectDecorFragOffsets(gpu.UniformSlot slot) {
     decorParams: slot.getMemberOffsetInBytes('u_decorParams') ?? 0,
     curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 16,
     curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 32,
+    spreadParams: slot.getMemberOffsetInBytes('u_spreadParams') ?? 48,
   );
 }
 
@@ -115,6 +120,7 @@ SheetFragUniformOffsets _reflectSheetFragOffsets(gpu.UniformSlot slot) {
     sheetStyle: slot.getMemberOffsetInBytes('u_sheetStyle') ?? 48,
     curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 64,
     curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 80,
+    spreadParams: slot.getMemberOffsetInBytes('u_spreadParams') ?? 96,
   );
 }
 
@@ -152,6 +158,7 @@ final class SlugEngineBackend {
     required gpu.Texture spriteTexture,
     required gpu.Texture identityMotionTexture,
     required gpu.Texture motionTexture,
+    required List<Object> initialInFlightResources,
   }) : _tuning = tuning,
        _shaderLibrary = shaderLibrary,
        _slugPipeline = slugPipeline,
@@ -233,6 +240,7 @@ final class SlugEngineBackend {
     _spriteFragScratch = ByteData(_spriteFragOffsets.totalSize);
     _sheetFragScratch = ByteData(_sheetFragOffsets.totalSize);
     _decorFragScratch = ByteData(_decorFragOffsets.totalSize);
+    _inFlightResources[0].addAll(initialInFlightResources);
     _rebuildSlugBindingSet();
     _rebuildSpriteBindingSet();
   }
@@ -365,29 +373,34 @@ final class SlugEngineBackend {
               : gpu.PixelFormat.d32FloatS8UInt);
 
     // Allocate tiny valid placeholder textures so BindingSets are always valid.
+    final initialInFlight = <Object>[];
     final curveTex = _createTextureWithBytes(
       width: 1,
       height: 1,
       format: gpu.PixelFormat.r32g32b32a32Float,
       bytes: Float32List(4).buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
     final bandTex = _createTextureWithBytes(
       width: 1,
       height: 1,
       format: gpu.PixelFormat.r8g8b8a8UNormInt,
       bytes: Uint8List(4).buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
     final paintTex = _createTextureWithBytes(
       width: kSlugPaintTexWidth,
       height: 1,
       format: gpu.PixelFormat.r32g32b32a32Float,
       bytes: Float32List(kSlugPaintTexWidth * 4).buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
     final spriteTex = _createTextureWithBytes(
       width: kSlugSpriteAtlasWidth,
       height: 1,
       format: gpu.PixelFormat.r8g8b8a8UNormInt,
       bytes: Uint8List(kSlugSpriteAtlasWidth * 4).buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
     final identityMotionData = Float32List.fromList([0.0, 0.0, 1.0, 0.0]);
     final identityMotionTex = _createTextureWithBytes(
@@ -395,12 +408,14 @@ final class SlugEngineBackend {
       height: 1,
       format: gpu.PixelFormat.r32g32b32a32Float,
       bytes: identityMotionData.buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
     final motionTex = _createTextureWithBytes(
       width: kSlugMotionTexWidth,
       height: 1,
       format: gpu.PixelFormat.r32g32b32a32Float,
       bytes: Float32List(kSlugMotionTexWidth * 4).buffer.asByteData(),
+      retainInFlight: initialInFlight.add,
     );
 
     return SlugEngineBackend._(
@@ -424,6 +439,7 @@ final class SlugEngineBackend {
       spriteTexture: spriteTex,
       identityMotionTexture: identityMotionTex,
       motionTexture: motionTex,
+      initialInFlightResources: initialInFlight,
     );
   }
 
@@ -596,6 +612,7 @@ final class SlugEngineBackend {
     required int height,
     required gpu.PixelFormat format,
     required ByteData bytes,
+    void Function(Object resource)? retainInFlight,
   }) {
     try {
       final tex = gpu.gpuContext.createTexture(
@@ -613,6 +630,10 @@ final class SlugEngineBackend {
         gpu.TextureRegion(tex),
       );
       cmd.submit();
+      if (retainInFlight != null) {
+        retainInFlight(stage);
+        retainInFlight(cmd);
+      }
       return tex;
     } on Exception {
       return gpu.gpuContext.createTexture(
@@ -708,7 +729,24 @@ final class SlugEngineBackend {
   int _hostBufferBytesThisCycle = 0;
   bool _postFrameResetScheduled = false;
 
+  // Keeps transient staging DeviceBuffers, CommandBuffers, replaced Textures /
+  // BindingSets, and evicted mesh buffers alive in Dart across 4 frame cycles
+  // (matching HostBuffer._kFrameCount) so Dart GC never finalizes a native
+  // flutter_gpu handle while Impeller's GPU queue is still executing it.
+  final List<List<Object>> _inFlightResources = List<List<Object>>.generate(
+    4,
+    (_) => <Object>[],
+    growable: false,
+  );
+  final List<List<ui.Image>> _inFlightRetainedDisposals =
+      List<List<ui.Image>>.generate(4, (_) => <ui.Image>[], growable: false);
+  int _inFlightCursor = 0;
+  int _lastRingRotateUs = 0;
+  bool _hasSlugBindingSet = false;
+  bool _hasSpriteBindingSet = false;
+
   static const int _hostBufferSafeCycleBytes = 512 * 1024;
+  static const int _minRingRotateIntervalUs = 16000;
 
   int _frameIndex = 0;
   int _fullAtlasUploadCount = 0;
@@ -759,7 +797,25 @@ final class SlugEngineBackend {
   /// Current physical framebuffer height in pixels.
   int get framebufferHeight => _fbHeight;
 
+  void _retainInFlight(Object resource) {
+    _inFlightResources[_inFlightCursor].add(resource);
+  }
+
+  void _rotateInFlightRing() {
+    _inFlightCursor = (_inFlightCursor + 1) % _inFlightResources.length;
+    _inFlightResources[_inFlightCursor].clear();
+    final staleImages = _inFlightRetainedDisposals[_inFlightCursor];
+    for (final img in staleImages) {
+      img.dispose();
+    }
+    staleImages.clear();
+    _lastRingRotateUs = _clock.elapsedMicroseconds;
+  }
+
   void _rebuildSlugBindingSet() {
+    if (_hasSlugBindingSet) {
+      _retainInFlight(_slugTextureBindingSet);
+    }
     _slugTextureBindingSet = gpu.gpuContext.createBindingSet(
       textures: {
         _curveTexSlot: gpu.TextureBinding(
@@ -776,9 +832,13 @@ final class SlugEngineBackend {
         ),
       },
     );
+    _hasSlugBindingSet = true;
   }
 
   void _rebuildSpriteBindingSet() {
+    if (_hasSpriteBindingSet) {
+      _retainInFlight(_spriteTextureBindingSet);
+    }
     _spriteTextureBindingSet = gpu.gpuContext.createBindingSet(
       textures: {
         _spriteTexSlot: gpu.TextureBinding(
@@ -787,6 +847,7 @@ final class SlugEngineBackend {
         ),
       },
     );
+    _hasSpriteBindingSet = true;
   }
 
   /// Uploads a complete [SlugAtlas] to GPU VRAM.
@@ -812,17 +873,21 @@ final class SlugEngineBackend {
         atlas.bandData.lengthInBytes,
       );
 
+      _retainInFlight(_curveTexture);
+      _retainInFlight(_bandTexture);
       _curveTexture = _createTextureWithBytes(
         width: atlas.curveTexWidth,
         height: atlas.curveTexHeight,
         format: gpu.PixelFormat.r32g32b32a32Float,
         bytes: curveBytes,
+        retainInFlight: _retainInFlight,
       );
       _bandTexture = _createTextureWithBytes(
         width: atlas.bandTexWidth,
         height: atlas.bandTexHeight,
         format: gpu.PixelFormat.r8g8b8a8UNormInt,
         bytes: bandBytes,
+        retainInFlight: _retainInFlight,
       );
 
       _uploadedAtlas = atlas;
@@ -830,6 +895,9 @@ final class SlugEngineBackend {
       _bandTexHeight = atlas.bandTexHeight;
       _atlasEpoch++;
       _fullAtlasUploadCount++;
+      for (final evicted in _meshCache.values) {
+        _retainInFlight(evicted);
+      }
       _meshCache.clear();
       _rebuildSlugBindingSet();
     });
@@ -868,11 +936,13 @@ final class SlugEngineBackend {
           atlas.curveData.offsetInBytes,
           atlas.curveData.lengthInBytes,
         );
+        _retainInFlight(_curveTexture);
         _curveTexture = _createTextureWithBytes(
           width: atlas.curveTexWidth,
           height: atlas.curveTexHeight,
           format: gpu.PixelFormat.r32g32b32a32Float,
           bytes: fullBytes,
+          retainInFlight: _retainInFlight,
         );
         _curveTexHeight = atlas.curveTexHeight;
         reallocatedAny = true;
@@ -887,6 +957,7 @@ final class SlugEngineBackend {
         );
         if (_curveTexture.storageMode == gpu.StorageMode.devicePrivate) {
           final stage = gpu.gpuContext.createDeviceBufferWithCopy(sliceBytes);
+          _retainInFlight(stage);
           ensureCmd().copyBufferToTexture(
             gpu.BufferView(
               stage,
@@ -918,11 +989,13 @@ final class SlugEngineBackend {
           atlas.bandData.offsetInBytes,
           atlas.bandData.lengthInBytes,
         );
+        _retainInFlight(_bandTexture);
         _bandTexture = _createTextureWithBytes(
           width: atlas.bandTexWidth,
           height: atlas.bandTexHeight,
           format: gpu.PixelFormat.r8g8b8a8UNormInt,
           bytes: fullBytes,
+          retainInFlight: _retainInFlight,
         );
         _bandTexHeight = atlas.bandTexHeight;
         reallocatedAny = true;
@@ -937,6 +1010,7 @@ final class SlugEngineBackend {
         );
         if (_bandTexture.storageMode == gpu.StorageMode.devicePrivate) {
           final stage = gpu.gpuContext.createDeviceBufferWithCopy(sliceBytes);
+          _retainInFlight(stage);
           ensureCmd().copyBufferToTexture(
             gpu.BufferView(
               stage,
@@ -962,7 +1036,10 @@ final class SlugEngineBackend {
         partialUploadedAny = true;
       }
 
-      batchCmd?.submit();
+      if (batchCmd != null) {
+        batchCmd!.submit();
+        _retainInFlight(batchCmd!);
+      }
       if (reallocatedAny) {
         _fullAtlasUploadCount++;
         _rebuildSlugBindingSet();
@@ -1077,6 +1154,7 @@ final class SlugEngineBackend {
     ui.Color? caretColor,
     double caretWidth = 2.0,
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) => renderLayers(
@@ -1101,6 +1179,7 @@ final class SlugEngineBackend {
     ],
     backgroundColor: backgroundColor,
     isolateOutput: isolateOutput,
+    camera: camera,
     tuning: tuning,
     telemetry: telemetry,
   );
@@ -1113,6 +1192,7 @@ final class SlugEngineBackend {
     required List<SlugLayer> layers,
     ui.Color backgroundColor = const ui.Color(0x00000000),
     bool isolateOutput = false,
+    SlugCamera camera = const .identity(),
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) {
@@ -1156,6 +1236,7 @@ final class SlugEngineBackend {
           enableRenderTargetUsage: true,
           enableShaderReadUsage: true,
         );
+        _retainInFlight(colorTexture);
         if (plan.usesStencil) {
           _ensureDepthStencil(physW, physH);
           depthStencilAttachment = gpu.DepthStencilAttachment(
@@ -1187,6 +1268,7 @@ final class SlugEngineBackend {
             enableRenderTargetUsage: true,
             enableShaderReadUsage: true,
           );
+          _retainInFlight(colorTexture);
         } else {
           colorTexture = _colorRing[_colorRingCursor];
           _colorRingCursor = (_colorRingCursor + 1) % _colorRing.length;
@@ -1268,6 +1350,7 @@ final class SlugEngineBackend {
           _hostBufferBytesThisCycle >= _hostBufferSafeCycleBytes) {
         _hostBuffer.reset();
         _hostBufferBytesThisCycle = 0;
+        _rotateInFlightRing();
       }
 
       final activeMotionTexture = _motionTable.isActive
@@ -1302,6 +1385,7 @@ final class SlugEngineBackend {
 
       SlugTimelineSpans.traceSync(SlugTimelineSpans.encodePass, () {
         final pass = cmd.createRenderPass(renderTarget);
+        _retainInFlight(pass);
         pass.setViewport(gpu.Viewport(x: 0, y: 0, width: physW, height: physH));
         if (hasDepthStencil) {
           pass.setDepthWriteEnable(false);
@@ -1333,6 +1417,7 @@ final class SlugEngineBackend {
             cylinderFold: sp.cylinderFold,
             motionBaseCluster: motionSlice.baseCluster,
             motionClusterCount: motionSlice.clusterCount,
+            camera: camera,
           );
           final vertUniformView = _emplaceHost(_vertScratch);
 
@@ -1349,6 +1434,10 @@ final class SlugEngineBackend {
               curlShadow: sp.curlShadow,
               curlActive: sp.curlActive,
               layerMode: sp.layerMode,
+              spineX: sp.spineX,
+              gutterStrength: sp.gutterShadowStrength,
+              landingBlend: sp.landingBlend,
+              paperGrainIntensity: sp.paperGrainIntensity,
             );
             final sheetFragView = _emplaceHost(_sheetFragScratch);
 
@@ -1402,19 +1491,35 @@ final class SlugEngineBackend {
               curlShadow: sp.curlShadow,
               curlActive: sp.curlActive,
               layerMode: sp.layerMode,
+              spineX: sp.spineX,
+              invSpineBand: sp.invSpineBand,
+              gutterStrength: sp.gutterShadowStrength,
+              landingBlend: sp.landingBlend,
             );
             final decorFragView = _emplaceHost(_decorFragScratch);
-            final decorVertView = _emplaceHost(
+            final decorVertBuf = gpu.gpuContext.createDeviceBufferWithCopy(
               decorMesh.vertices.buffer.asByteData(
                 decorMesh.vertices.offsetInBytes,
                 decorMesh.vertices.lengthInBytes,
               ),
             );
-            final decorIdxView = _emplaceHost(
+            final decorIdxBuf = gpu.gpuContext.createDeviceBufferWithCopy(
               decorMesh.indices.buffer.asByteData(
                 decorMesh.indices.offsetInBytes,
                 decorMesh.indices.lengthInBytes,
               ),
+            );
+            _retainInFlight(decorVertBuf);
+            _retainInFlight(decorIdxBuf);
+            final decorVertView = gpu.BufferView(
+              decorVertBuf,
+              offsetInBytes: 0,
+              lengthInBytes: decorVertBuf.sizeInBytes,
+            );
+            final decorIdxView = gpu.BufferView(
+              decorIdxBuf,
+              offsetInBytes: 0,
+              lengthInBytes: decorIdxBuf.sizeInBytes,
             );
 
             if (hasDepthStencil) {
@@ -1448,6 +1553,10 @@ final class SlugEngineBackend {
                 curlShadow: sp.curlShadow,
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
+                spineX: sp.spineX,
+                invSpineBand: sp.invSpineBand,
+                gutterStrength: sp.gutterShadowStrength,
+                landingBlend: sp.landingBlend,
               );
               final fragUniformView = _emplaceHost(_slugFragScratch);
 
@@ -1492,6 +1601,10 @@ final class SlugEngineBackend {
                 curlShadow: sp.curlShadow,
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
+                spineX: sp.spineX,
+                invSpineBand: sp.invSpineBand,
+                gutterStrength: sp.gutterShadowStrength,
+                landingBlend: sp.landingBlend,
               );
               final spriteUniformView = _emplaceHost(_spriteFragScratch);
 
@@ -1545,6 +1658,7 @@ final class SlugEngineBackend {
         } else {
           cmd.submit();
         }
+        _retainInFlight(cmd);
       });
 
       encodeSw.stop();
@@ -1577,12 +1691,18 @@ final class SlugEngineBackend {
     });
   }
 
-  /// Disposes an isolated retained snapshot and decrements tracking count.
+  /// Releases an isolated retained snapshot, deferring `ui.Image.dispose()`
+  /// through the 4-frame in-flight ring so Impeller's rasterizer finishes any
+  /// pending `DisplayList` referencing the image before native teardown.
   void releaseRetainedImage(ui.Image image) {
-    image.dispose();
     if (_activeRetainedSnapshotCount > 0) {
       _activeRetainedSnapshotCount--;
     }
+    if (_disposed) {
+      image.dispose();
+      return;
+    }
+    _inFlightRetainedDisposals[_inFlightCursor].add(image);
   }
 
   /// Records a zero-GPU-draw retained cache telemetry sample.
@@ -1665,7 +1785,15 @@ final class SlugEngineBackend {
     required int maxCachedMeshes,
   }) {
     final key = explicitCacheKey != null
-        ? (explicitCacheKey, lod, mirrorAxisX, inkColor.toARGB32(), _atlasEpoch)
+        ? (
+            explicitCacheKey,
+            lod,
+            contentOffset.dx,
+            contentOffset.dy,
+            mirrorAxisX,
+            inkColor.toARGB32(),
+            _atlasEpoch,
+          )
         : (
             identityHashCode(layout),
             layout.text.length,
@@ -1706,11 +1834,15 @@ final class SlugEngineBackend {
     if (existing == null) return null;
     if (existing.hasSpriteGeometry &&
         existing.spriteAtlasHeightSnapshot != _spriteAtlas.height) {
+      _retainInFlight(existing);
       return null;
     }
     _meshCache[key] = existing;
     while (_meshCache.length > maxCachedMeshes) {
-      _meshCache.remove(_meshCache.keys.first);
+      final evicted = _meshCache.remove(_meshCache.keys.first);
+      if (evicted != null) {
+        _retainInFlight(evicted);
+      }
     }
     return existing;
   }
@@ -1781,7 +1913,10 @@ final class SlugEngineBackend {
     );
 
     while (_meshCache.length >= maxCachedMeshes) {
-      _meshCache.remove(_meshCache.keys.first);
+      final evicted = _meshCache.remove(_meshCache.keys.first);
+      if (evicted != null) {
+        _retainInFlight(evicted);
+      }
     }
     _meshCache[cacheKey] = gpuMesh;
     return gpuMesh;
@@ -1791,11 +1926,13 @@ final class SlugEngineBackend {
     if (_paintTable.hasPendingUpload) {
       final data = _paintTable.data;
       if (_paintTable.resized || _paintTexture.height != _paintTable.height) {
+        _retainInFlight(_paintTexture);
         _paintTexture = _createTextureWithBytes(
           width: _paintTable.width,
           height: _paintTable.height,
           format: gpu.PixelFormat.r32g32b32a32Float,
           bytes: data.buffer.asByteData(data.offsetInBytes, data.lengthInBytes),
+          retainInFlight: _retainInFlight,
         );
         _rebuildSlugBindingSet();
       } else {
@@ -1825,6 +1962,8 @@ final class SlugEngineBackend {
               ),
             );
             cmd.submit();
+            _retainInFlight(stage);
+            _retainInFlight(cmd);
           } else {
             _paintTexture.overwrite(
               data.buffer.asByteData(data.offsetInBytes, data.lengthInBytes),
@@ -1839,6 +1978,7 @@ final class SlugEngineBackend {
       final pixels = _spriteAtlas.pixels;
       if (_spriteAtlas.resized ||
           _spriteTexture.height != _spriteAtlas.height) {
+        _retainInFlight(_spriteTexture);
         _spriteTexture = _createTextureWithBytes(
           width: _spriteAtlas.width,
           height: _spriteAtlas.height,
@@ -1847,6 +1987,7 @@ final class SlugEngineBackend {
             pixels.offsetInBytes,
             pixels.lengthInBytes,
           ),
+          retainInFlight: _retainInFlight,
         );
         _rebuildSpriteBindingSet();
       } else {
@@ -1876,6 +2017,8 @@ final class SlugEngineBackend {
               ),
             );
             cmd.submit();
+            _retainInFlight(stage);
+            _retainInFlight(cmd);
           } else {
             _spriteTexture.overwrite(
               pixels.buffer.asByteData(
@@ -1899,11 +2042,13 @@ final class SlugEngineBackend {
     final activeRows = _motionTable.activeHeight;
 
     if (_motionTexture.height < neededHeight) {
+      _retainInFlight(_motionTexture);
       _motionTexture = _createTextureWithBytes(
         width: _motionTable.width,
         height: neededHeight,
         format: gpu.PixelFormat.r32g32b32a32Float,
         bytes: data.buffer.asByteData(data.offsetInBytes, data.lengthInBytes),
+        retainInFlight: _retainInFlight,
       );
       return;
     }
@@ -1927,6 +2072,8 @@ final class SlugEngineBackend {
         ),
       );
       cmd.submit();
+      _retainInFlight(stage);
+      _retainInFlight(cmd);
     } else {
       _motionTexture.overwrite(
         data.buffer.asByteData(
@@ -1943,6 +2090,9 @@ final class SlugEngineBackend {
         existing.width == physW &&
         existing.height == physH) {
       return;
+    }
+    if (existing != null) {
+      _retainInFlight(existing);
     }
     _depthStencilTexture = _createDepthStencilTexture(physW, physH);
   }
@@ -1979,6 +2129,13 @@ final class SlugEngineBackend {
 
     // Bounded round-robin color ring keeps VRAM fixed and avoids Flutter 3.50
     // GpuImageSurface unbounded pool growth (flutter/flutter#197643).
+    for (final oldTex in _colorRing) {
+      _retainInFlight(oldTex);
+    }
+    final oldDs = _depthStencilTexture;
+    if (oldDs != null) {
+      _retainInFlight(oldDs);
+    }
     _colorRing = List<gpu.Texture>.generate(
       ringSlots,
       (_) => gpu.gpuContext.createTexture(
@@ -2003,6 +2160,7 @@ final class SlugEngineBackend {
     if (_hostBufferBytesThisCycle + aligned >= _hostBufferSafeCycleBytes) {
       _hostBuffer.reset();
       _hostBufferBytesThisCycle = 0;
+      _rotateInFlightRing();
     }
     _hostBufferBytesThisCycle += aligned;
     return _hostBuffer.emplace(bytes);
@@ -2026,9 +2184,13 @@ final class SlugEngineBackend {
       _postFrameResetScheduled = false;
       if (_disposed) return;
       _colorRingUsesThisFrame = 0;
-      if (_hostBufferBytesThisCycle > 0) {
+      final elapsedUs = _clock.elapsedMicroseconds - _lastRingRotateUs;
+      if (_hostBufferBytesThisCycle >= _hostBufferSafeCycleBytes ||
+          (_hostBufferBytesThisCycle > 0 &&
+              elapsedUs >= _minRingRotateIntervalUs)) {
         _hostBuffer.reset();
         _hostBufferBytesThisCycle = 0;
+        _rotateInFlightRing();
       }
     });
   }
@@ -2039,6 +2201,15 @@ final class SlugEngineBackend {
     _disposed = true;
     _meshCache.clear();
     _colorGlyphCache.clear();
+    for (final slot in _inFlightResources) {
+      slot.clear();
+    }
+    for (final slot in _inFlightRetainedDisposals) {
+      for (final img in slot) {
+        img.dispose();
+      }
+      slot.clear();
+    }
     _colorRing = const [];
     _depthStencilTexture = null;
     _uploadedAtlas = null;

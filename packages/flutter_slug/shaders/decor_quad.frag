@@ -3,9 +3,10 @@
 const float PI = 3.14159265358979323846;
 
 uniform DecorFragUniforms {
-  vec4 u_decorParams; // (specularIntensity, shadingStrength, debugOverlay, reserved)
-  vec4 u_curlGeom;    // (foldOriginX, foldOriginY, dirX, dirY)
-  vec4 u_curlParams;  // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_decorParams;  // (specularIntensity, shadingStrength, debugOverlay, reserved)
+  vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
+  vec4 u_spreadParams; // (spineX, invSpineBand, gutterStrength, landingBlend)
 } u_decorFrag;
 
 in vec2 v_localPos;
@@ -15,7 +16,12 @@ flat in vec4 v_color;
 
 out vec4 frag_color;
 
-float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+float computeCurlShadow(
+  vec2 localPos,
+  vec4 curlGeom,
+  vec4 curlParams,
+  float landingBlend
+) {
   float R = max(curlParams.x, 1.0);
   float curlActive = curlParams.y;
   float layerMode = curlParams.z;
@@ -57,7 +63,8 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
     } else {
       float piR = PI * R;
       float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
-      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      float rollShadow = mix(0.76, 0.94, rollT * (2.0 - rollT));
+      result = mix(rollShadow, 1.0, landingBlend);
     }
   }
   return result;
@@ -87,6 +94,13 @@ void main() {
   int debugMode = int(round(u_decorFrag.u_decorParams.z));
   float keepReserved = u_decorFrag.u_decorParams.w * 0.0;
 
+  float spineX = u_decorFrag.u_spreadParams.x;
+  float invSpineBand = u_decorFrag.u_spreadParams.y;
+  float gutterStrength = clamp(u_decorFrag.u_spreadParams.z, 0.0, 1.0);
+  float landingBlend = clamp(u_decorFrag.u_spreadParams.w, 0.0, 1.0);
+  float spineT = clamp(abs(v_localPos.x - spineX) * invSpineBand, 0.0, 1.0);
+  float spineAO = mix(1.0 - 0.14 * gutterStrength, 1.0, spineT * spineT * (3.0 - 2.0 * spineT));
+
   if (debugMode == 3) {
     frag_color = vec4(0.14 + keepReserved, 0.05, 0.02, 0.18);
   } else {
@@ -94,7 +108,7 @@ void main() {
     float baseAlpha = v_color.a;
     vec3 litRgb = baseRgb;
 
-    if (maxCurlS > 0.5) {
+    if (maxCurlS > 0.5 || gutterStrength > 0.001) {
       vec3 N = normalize(v_normal);
       if (layerMode > 1.5) {
         N = -N;
@@ -105,9 +119,17 @@ void main() {
       float shadow = computeCurlShadow(
         v_localPos,
         u_decorFrag.u_curlGeom,
-        u_decorFrag.u_curlParams
+        u_decorFrag.u_curlParams,
+        landingBlend
       );
-      litRgb = clamp(baseRgb * mix(0.66, 1.0, diffuse * shadow) + vec3(keepReserved), 0.0, 1.0);
+      float versoFactor = (layerMode > 1.5 && gutterStrength > 0.001)
+        ? mix(0.94, 1.0, landingBlend)
+        : 1.0;
+      litRgb = clamp(
+        baseRgb * mix(0.66, 1.0, diffuse * spineAO * versoFactor * shadow) + vec3(keepReserved),
+        0.0,
+        1.0
+      );
     } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
       vec3 N = normalize(v_normal);
       if (N.z < 0.0) {

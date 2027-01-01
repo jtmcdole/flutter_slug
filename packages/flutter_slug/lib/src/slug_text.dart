@@ -343,7 +343,9 @@ final class _SlugTextSurfaceState extends State<_SlugTextSurface> {
         oldWidget.style.fontSize != widget.style.fontSize ||
         oldWidget.style.features != widget.style.features ||
         oldWidget.style.lineHeight != widget.style.lineHeight ||
-        oldWidget.style.letterSpacing != widget.style.letterSpacing) {
+        oldWidget.style.letterSpacing != widget.style.letterSpacing ||
+        oldWidget.style.textAlign != widget.style.textAlign ||
+        oldWidget.style.firstLineIndent != widget.style.firstLineIndent) {
       _cachedLayout = null;
       _retainedCache.invalidate();
     }
@@ -438,6 +440,8 @@ final class _SlugTextSurfaceState extends State<_SlugTextSurface> {
         options: SlugShapingOptions(features: widget.style.features),
         lineHeight: widget.style.lineHeight,
         letterSpacing: widget.style.letterSpacing,
+        textAlign: widget.style.textAlign,
+        firstLineIndent: widget.style.firstLineIndent,
       ),
     );
     _cachedLayout = layout;

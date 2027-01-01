@@ -10,6 +10,7 @@ workspace:
   - packages/slug_font
   - packages/flutter_slug
   - apps/gallery_bench
+  - apps/maltese_reader
 
 dev_dependencies:
   lints: ^6.0.0

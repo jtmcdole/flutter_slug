@@ -13,6 +13,23 @@ enum SlugTextAffinity {
   downstream,
 }
 
+/// Horizontal line alignment for laid-out paragraphs.
+enum SlugTextAlign {
+  /// Aligns lines to the reading start edge (left for LTR, right for RTL).
+  start,
+
+  /// Centers lines horizontally within the available width.
+  center,
+
+  /// Aligns lines to the reading end edge (right for LTR, left for RTL).
+  end,
+
+  /// Distributes remaining horizontal width across inter-word whitespace
+  /// clusters on wrapped lines while keeping the final line of each hard
+  /// paragraph (and single-word lines) aligned to [start].
+  justify,
+}
+
 /// A shaped grapheme or ligature cluster mapped to layout bounds.
 ///
 /// Tracks [ligatureComponentCount] so multi-codepoint ligatures (such as `fi`,
@@ -210,6 +227,8 @@ abstract interface class SlugTextLayout {
     SlugShapingOptions options = const SlugShapingOptions(),
     double? lineHeight,
     double letterSpacing = 0.0,
+    SlugTextAlign textAlign = .start,
+    double firstLineIndent = 0.0,
   }) => SlugParagraphLayout.layout(
     text: text,
     fontChain: fontChain,
@@ -218,6 +237,8 @@ abstract interface class SlugTextLayout {
     options: options,
     lineHeight: lineHeight,
     letterSpacing: letterSpacing,
+    textAlign: textAlign,
+    firstLineIndent: firstLineIndent,
   );
 
   /// Ordered grapheme and ligature clusters produced by layout.
