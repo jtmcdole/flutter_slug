@@ -1,3 +1,6 @@
+/// @docImport 'slug_atlas_types.dart';
+library;
+
 import 'dart:typed_data';
 
 import 'color_glyph.dart';

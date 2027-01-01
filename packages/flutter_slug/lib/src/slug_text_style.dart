@@ -5,7 +5,7 @@ import 'package:slug_font/slug_font.dart';
 
 /// Strongly-typed styling specification for GPU-rendered Slug typography.
 ///
-/// Accepts either a single [font] or an ordered [fontChain] (for script,
+/// Accepts either a single `font` or an ordered [fontChain] (for script,
 /// symbol, and color emoji fallbacks) and normalizes internally to [fontChain].
 @immutable
 final class SlugTextStyle {

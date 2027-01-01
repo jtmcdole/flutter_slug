@@ -1,3 +1,6 @@
+/// @docImport 'tuning.dart';
+library;
+
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 

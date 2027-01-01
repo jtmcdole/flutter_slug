@@ -1,3 +1,6 @@
+/// @docImport 'slug_engine.dart';
+library;
+
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';

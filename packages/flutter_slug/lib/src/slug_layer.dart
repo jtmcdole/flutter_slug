@@ -1,3 +1,6 @@
+/// @docImport 'slug_engine.dart';
+library;
+
 import 'dart:ui' as ui;
 
 import 'package:meta/meta.dart';

@@ -1,3 +1,6 @@
+/// @docImport 'slug_font_face.dart';
+library;
+
 /// Zero-cost 31-bit SMI-safe composite key uniquely identifying a glyph across
 /// multiple loaded [SlugFontFace] instances and variable-font siblings.
 ///

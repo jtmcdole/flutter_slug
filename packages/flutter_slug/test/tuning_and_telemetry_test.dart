@@ -52,10 +52,55 @@ void main() {
       expect(debug.debugOverlay, equals(SlugDebugOverlayMode.bandHeatmap));
       expect(debug.opticalStemBoost, isFalse);
       expect(debug.bandCount, equals(16));
+
+      final copy = debug.copyWith();
+      expect(copy, equals(debug));
+      expect(copy.hashCode, equals(debug.hashCode));
+      expect(copy.toString(), contains('SlugTuning'));
     });
   });
 
   group('SlugTelemetryController', () {
+    test('validates capacity, stopCapture, equality, and hashCode', () {
+      expect(() => SlugTelemetryController(capacity: 0), throwsArgumentError);
+
+      final s1 = _sample(1, cpuMs: 0.12, gpuMs: 0.45, meshMs: 0.05);
+      final s2 = _sample(1, cpuMs: 0.12, gpuMs: 0.45, meshMs: 0.05);
+      expect(s1, equals(s2));
+      expect(s1.hashCode, equals(s2.hashCode));
+
+      const p1 = SlugLatencyPercentiles(p50Ms: 0.1, p95Ms: 0.2, p99Ms: 0.3);
+      const p2 = SlugLatencyPercentiles(p50Ms: 0.1, p95Ms: 0.2, p99Ms: 0.3);
+      expect(p1, equals(p2));
+      expect(p1.hashCode, equals(p2.hashCode));
+      expect(p1.toString(), contains('p50:'));
+
+      const sum1 = SlugTelemetrySummary(
+        sampleCount: 1,
+        cpuEncode: p1,
+        gpuTime: p1,
+        meshBuild: p1,
+      );
+      const sum2 = SlugTelemetrySummary(
+        sampleCount: 1,
+        cpuEncode: p2,
+        gpuTime: p2,
+        meshBuild: p2,
+      );
+      expect(sum1, equals(sum2));
+      expect(sum1.hashCode, equals(sum2.hashCode));
+
+      final ctrl = SlugTelemetryController(capacity: 4);
+      expect(ctrl.snapshot(), isEmpty);
+      ctrl.stopCapture(); // no-op when already stopped
+      ctrl.startCapture();
+      ctrl.startCapture(); // idempotent
+      ctrl.stopCapture();
+      expect(ctrl.isCapturing, isFalse);
+      ctrl.dispose();
+      ctrl.dispose(); // idempotent
+    });
+
     test('ignores samples when capture is inactive and rolls ring cleanly', () {
       final controller = SlugTelemetryController(capacity: 3);
       addTearDown(controller.dispose);

@@ -1,3 +1,6 @@
+/// @docImport 'deformer.dart';
+library;
+
 import 'dart:ui' show Color, Offset;
 
 import 'package:meta/meta.dart';

@@ -1,3 +1,6 @@
+/// @docImport 'slug_engine.dart';
+library;
+
 import 'dart:async';
 import 'dart:collection';
 import 'dart:js_interop';

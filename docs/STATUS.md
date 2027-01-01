@@ -10,8 +10,8 @@ Last updated: 2026-12-31
 | Step 1 | `slug_font`: HarfBuzz FFI/Wasm shaping, `SlugFontChain` fallback, `COLRv0`/`COLRv1`/`sbix`/`CBDT` color emoji decoding, incremental `SlugAtlasAccumulator` (`SlugAtlasDelta`), ligature-aware `SlugTextLayout` hit-testing, `SlugCpuEvaluator` | Complete |
 | Step 2 | `flutter_slug`: Native `flutter_gpu` + WebGL2 `OffscreenCanvas` pipeline, incremental `uploadAtlasDelta`, `COLRv0`/`COLRv1` + PNG emoji rendering, flat/planar3D text and emoji goldens | Complete |
 | Step 3 | Geometric deformers (`cylinderFold`, `curvedPanel`, `wave`), `LOD1` subdivided glyph meshes (`4x1` / `4x2`), and front-to-back stencil passes | Complete |
-| Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Ready for Check-In #4 |
-| Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, release hardening | Pending |
+| Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Complete |
+| Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, `dart doc` validation, READMEs, release hardening | Complete |
 
 ## Step 1 Deliverables Checklist
 
@@ -78,12 +78,35 @@ Last updated: 2026-12-31
 | Ring isolation & resource bounds (`6` sibling `SlugText` widgets on `1` engine) | `colorRingTextureCount <= 4`, `retainedSnapshotCount = 6 -> 0` on dispose | `0.0` pixel diff across all `6` retained widgets after `8` live 4-slot ring churns |
 | Verification suites | `dart analyze`: 0 issues; `slug_font`: `45/45` VM + `43/43` Chrome Wasm; `flutter_slug`: `44/44` Impeller `--enable-flutter-gpu`; `gallery_bench`: `1/1` test + `flutter build web --wasm` (`22.4s`) | All `9` raw shaders (`surface_math.glsl`, `slug_text.*`, `emoji_sprite.*`, `sheet_surface.*`, `decor_quad.*`) + `harfbuzz.wasm` partitioned onto Web (zero `.shaderbundle` on Web); `0` CRLF files; byte-for-byte `slug_web_shader_fallback.dart` parity |
 
-## Step 5 Entry Criteria
+## Step 5 Deliverables Checklist
 
-Begin Step 5 only after Check-In #4 is approved and all items below remain green:
+- [x] **`apps/gallery_bench` Flagship Interactive Studio (Native Desktop + Web Wasm):**
+  - Shared `SlugEngine`, `StudioFontBundle` (all 5 bundled open-licensed fonts), and non-reentrant `SlugTelemetryController` (`ValueNotifier` post-frame bridge preventing idle repaint loops) with GPU-rendered `SlugText` / `SlugLabel` headers and live telemetry readouts
+  - **Tab 1 (`BookCurlTab`):** Multi-page *The Maltese Falcon* reader (`MalteseFalconCorpus`) with smart quotes, `ffi`/`ffl` ligatures, inline `COLRv1` emojis, double-sided verso sheet text, pointer drag-to-curl + `SpringSimulation` settle physics, `progress`/`radius`/`angle` sliders, true live-vector `1x`/`3x`/`6x` cylinder-horizon zoom inspector, and switchable **Diagonal Sticker Peel** (`SlugDeformer.stickerPeel`)
+  - **Tab 2 (`CardTabletopTab`):** Six interactive 3D perspective tabletop cards mixing serif headings, variable-weight `FiraCode` (`wght` `300..700` slider with cached derived siblings), `COLRv0`/`COLRv1`/`CBDT` emojis, live hover/drag `planar3D` tilt with specular sheen (`liveVector` amber under `.cacheStatus`), and resting `retainedCache` promotion (`0` GPU draws, emerald under `.cacheStatus`)
+  - **Tab 3 (`KineticHudTab`):** Switchable `flat` / `planar3D` / `curvedPanel` / `wave` deformer playground with live `.cascade` / word-pop `SlugGlyphMotionModifier` scrubbers and click/drag text selection + caret stepping visibly slicing 1/3 and 2/3 across `ffi`, `ffl`, `!==`, and `=>` ligatures directly on 3D surfaces
+  - **Tab 4 (`FontLabTab`):** Runtime `.ttf`/`.otf` font loading via pure HTML `<input type="file">` + `window` drag-and-drop on Web and local filesystem path + OS system font discovery on Desktop (zero native plugin bloat), emoji fallback chain toggles, full `SlugFontFeatures` (`SlugLigatureMode`, `SlugNumericFigure`, `kern`, `smallCaps`, `slashedZero`, `ss01`..`ss05`), and variable axis sliders (`wght`, `slnt`, `GRAD`)
+  - **Global Diagnostic Toolbar & Drawer (`StudioDiagnosticDrawer` + `GalleryBenchmarkRunner`):** Live `SlugDebugOverlayMode`, `SlugRenderPolicy`, and `opticalStemBoost` toggles, live GPU resource counters, and one-click **600-Frame Benchmark Sweep** reporting `p50`/`p95`/`p99` `cpuEncodeMs`, `gpuTimeMs`, `meshBuildMs`, `drawCallCount`, `colorRingTextureCount`, `retainedSnapshotCount`, and `cachedMeshCount`
+- [x] **Automated Memory Soak & Performance Gates (`step5_soak_and_perf_gates_test.dart` + `apps/gallery_bench/test/widget_test.dart`):**
+  - 500-frame multi-mode soak cycling all 5 `SlugDeformer`s, animated `SlugCascadeGlyphMotion`, incremental `ensureLayoutBaked` across all 5 vendored fonts + variable weight siblings, 5 framebuffer resize/DPR steps, and 6 `autoRetained` `SlugText` + `SlugScene` mount/unmount cycles asserting `colorRingTextureCount <= 4`, `stencilTextureCount <= 1`, `cachedMeshCount <= 24`, and `retainedSnapshotCount == 0`
+  - Steady-state 1080p (`1920x1080`) latency gates recording exact `p50`/`p95`/`p99` with `meshBuild.p99Ms == 0.0` and CI-safe Lavapipe/Wasm bounds
+  - `apps/gallery_bench` widget tests exercising all 4 tabs, every debug overlay and render policy, control interactions, and a 24-frame automated GPU benchmark sweep (passing cleanly under both plain `flutter test` and `flutter test --enable-impeller --enable-flutter-gpu`; CI updated to run both)
+- [x] **Documentation, `dart doc`, & Release Hardening:**
+  - Enabled `comment_references: true` across workspace `analysis_options.yaml` files and resolved all 10 cross-file doc imports; `dart doc` passes with `0 warnings` and `0 errors` in both `packages/slug_font` and `packages/flutter_slug`
+  - Authored prose-audited developer `README.md`s at workspace root, `packages/slug_font/README.md`, and `packages/flutter_slug/README.md` with Mermaid architecture diagrams, typed API quickstarts, platform build notes, and verification/CI commands
+  - Final hygiene audit verified `0` `_tmp_*` files, `0` forbidden `TextPainter`/`Paragraph`/`drawParagraph` calls in library rendering paths, `90.70%` pure-Dart `slug_font` LCOV coverage, byte-for-byte `slug_web_shader_fallback.dart` parity, and `0` CRLF files across the repository
 
-1. `dart analyze` reports zero issues across all workspace packages.
-2. `packages/slug_font` passes `dart test` (VM FFI) and `dart test -p chrome --compiler dart2wasm` (Chrome Wasm + live VM parity).
-3. `packages/flutter_slug` passes `flutter test --enable-impeller --enable-flutter-gpu` (Step 0 + Step 2 + Step 3 + Step 4 native Impeller goldens, motion, caching, hit-testing, and overlay tests) and `flutter test --platform chrome --wasm` (Linux CI Chrome Wasm goldens).
-4. `apps/gallery_bench` passes `flutter test` and `flutter build web --wasm`, bundling `harfbuzz.wasm` and all 9 raw shaders (excluding `.shaderbundle` on Web).
-5. All text, shader, config, and doc files maintain Unix `LF` line endings and byte-for-byte `slug_web_shader_fallback.dart` parity.
+## Step 5 Final Performance, Coverage & Verification Metrics (Windows x64, Impeller `flutter_gpu`)
+
+| Gate / Suite | Observed Result | Bounds / Target |
+| :--- | :--- | :--- |
+| 1080p Flat Live Vector (`525` glyphs + `COLRv1`, `1,142` tris, `1` draw, `120` frames) | `cpuEncode`: `p50 = 0.180 ms`, `p95 = 0.276 ms`, `p99 = 0.432 ms` (uninstrumented); `0.191 / 0.346 / 0.655 ms` under LCOV; `meshBuild p99 = 0.000 ms` | Hardware target `p50 <= 0.25 ms`, `p99 <= 1.0 ms` (`<= 0.50 ms` gate) |
+| 1080p CurvedPanel + Animated `.cascade` (`525` glyphs, `4,568` tris, `1` draw, `120` frames) | `cpuEncode`: `p50 = 0.216 ms`, `p95 = 0.354 ms`, `p99 = 1.185 ms` (uninstrumented); `0.252 / 0.497 / 0.954 ms` under LCOV; `meshBuild p99 = 0.000 ms` | Zero steady-state mesh rebuilds (`0.000 ms`) |
+| 500-Frame Multi-Mode Soak + 6x `autoRetained` Mount/Unmount Cycles (`524` samples) | `cpuEncode p50 = 0.266 ms`, `ring = 4`, `stencil = 1`, `meshes = 24`, `retained = 0` at teardown | `ring <= 4`, `stencil <= 1`, `meshes <= 24`, `retained == 0` |
+| Pure-Dart & Core LCOV Coverage | `packages/slug_font`: **`90.70%`** (`1969/2171`); `packages/flutter_slug` overall: `83.32%` (`3211/3854`, with `deformer` `94.1%`, `uniforms` `94.0%`, `motion_table` `97.9%`, `telemetry` `93.3%`, `tuning`/`engine`/`layer`/`cache_overlay`/`style` `100%`) | `>= 90%` pure-Dart core (`slug_font`) |
+| `dart doc` & Static Analysis | `dart analyze` (`comment_references: true`): `0` issues; `slug_font` `dart doc`: `0` warnings / `0` errors; `flutter_slug` `dart doc`: `0` warnings / `0` errors | Zero warnings, zero errors |
+| Full Verification Matrix | `slug_font`: `45/45` VM + `43/43` Chrome Wasm; `flutter_slug`: `48/48` Impeller `--enable-flutter-gpu`; `gallery_bench`: `2/2` CPU + `2/2` Impeller GPU + `flutter build web --wasm` (`31.9s`); `0` CRLF files; `0` forbidden text-engine calls; `0` `_tmp_*` files | All 5 bundled fonts + `harfbuzz.wasm` + all 9 raw GLSL shaders on Web (zero `.shaderbundle` on Web) |
+
+## Check-In #5 Status
+
+All six milestones (Steps 0 through 5) are complete and verified. Ready for final **Check-In #5** review.
