@@ -2,7 +2,7 @@ name: slug_font
 description: >-
   Pure Dart OpenType shaping, outline extraction, and Lengyel Slug atlas
   packing backed by HarfBuzz (FFI on IO, Wasm on Web).
-version: 0.1.0
+version: 0.1.1
 repository: https://github.com/jtmcdole/flutter_slug/tree/main/packages/slug_font
 issue_tracker: https://github.com/jtmcdole/flutter_slug/issues
 resolution: workspace

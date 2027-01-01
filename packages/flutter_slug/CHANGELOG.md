@@ -1,3 +1,7 @@
+## 0.1.1
+
+ - **FIX**: resolve pub.dev pana deductions for LICENSE, example, and formatting ([#4](https://github.com/jtmcdole/flutter_slug/issues/4)). ([af054102](https://github.com/jtmcdole/flutter_slug/commit/af0541020176d712b83a74a7cffd8304e4bc0301))
+
 ## 0.1.0
 
 * Initial release of `flutter_slug`, a pure-GPU vector typography engine for Flutter based on Eric Lengyel's Slug quadratic Bezier algorithm over `flutter_gpu` (Impeller) on native platforms and zero-PlatformView WebGL2 `OffscreenCanvas` on Web.

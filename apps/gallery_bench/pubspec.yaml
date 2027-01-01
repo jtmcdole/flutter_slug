@@ -11,9 +11,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_slug: ^0.1.0
+  flutter_slug: ^0.1.1
   material_ui: ^1.1.0
-  slug_font: ^0.1.0
+  slug_font: ^0.1.1
   slug_test_fonts: ^0.1.0
   vector_math: ^2.1.4
   web: ^1.1.0
