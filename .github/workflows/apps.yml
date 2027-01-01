@@ -1,0 +1,84 @@
+name: Apps
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' }}
+
+jobs:
+  apps:
+    name: ${{ matrix.app }} (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - gallery_bench
+          - maltese_reader
+        target:
+          - tests
+          - web_wasm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux Vulkan (Lavapipe), Xvfb, and native build tools
+        if: matrix.target == 'tests'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            libgl1 \
+            libgtk-3-0 \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            ninja-build \
+            pkg-config \
+            vulkan-tools \
+            xvfb
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+
+      - name: Resolve Dart Pub Workspace dependencies
+        run: flutter pub get
+
+      - name: Cache native hooks_runner build outputs
+        if: matrix.target == 'tests'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .dart_tool/hooks_runner
+          key: hooks-runner-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'packages/flutter_slug/shaders/**', 'packages/flutter_slug/hook/**', 'packages/flutter_slug/flutter_slug.shaderbundle.json') }}
+          restore-keys: |
+            hooks-runner-${{ runner.os }}-
+
+      - name: Run CPU and Impeller GPU tests (${{ matrix.app }})
+        if: matrix.target == 'tests'
+        working-directory: apps/${{ matrix.app }}
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          flutter test
+          xvfb-run -a flutter test --enable-impeller --enable-flutter-gpu
+
+      - name: Build Web Wasm bundle (${{ matrix.app }})
+        if: matrix.target == 'web_wasm'
+        working-directory: apps/${{ matrix.app }}
+        run: flutter build web --wasm

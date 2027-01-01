@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:slug_test_fonts/slug_test_fonts.dart';
 import 'package:web/web.dart' as web;
+
+const Duration _webFetchTimeout = Duration(seconds: 15);
 
 final Map<String, Uint8List> _cache = {};
 
@@ -24,10 +27,34 @@ Future<Uint8List> loadSlugTestFontBytesImpl(String fileName) async {
 
   final errors = <String>[];
   for (final url in candidates) {
+    final controller = web.AbortController();
     try {
-      final response = await web.window.fetch(url.toJS).toDart;
+      final response = await web.window
+          .fetch(url.toJS, web.RequestInit(signal: controller.signal))
+          .toDart
+          .timeout(
+            _webFetchTimeout,
+            onTimeout: () {
+              controller.abort();
+              throw TimeoutException(
+                'Timed out after ${_webFetchTimeout.inSeconds}s during fetch '
+                'for test font "$fileName" ($url)',
+                _webFetchTimeout,
+              );
+            },
+          );
       if (response.ok) {
-        final buf = await response.arrayBuffer().toDart;
+        final buf = await response.arrayBuffer().toDart.timeout(
+          _webFetchTimeout,
+          onTimeout: () {
+            controller.abort();
+            throw TimeoutException(
+              'Timed out after ${_webFetchTimeout.inSeconds}s during '
+              'arrayBuffer() for test font "$fileName" ($url)',
+              _webFetchTimeout,
+            );
+          },
+        );
         final bytes = buf.toDart.asUint8List();
         // Verify valid SFNT header (\x00\x01\x00\x00 or 'OTTO').
         final isSfnt =

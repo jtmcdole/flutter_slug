@@ -1,6 +1,7 @@
 // C HarfBuzz Wasm export bindings match upstream snake_case symbol names.
 // ignore_for_file: non_constant_identifier_names
 
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
@@ -284,6 +285,7 @@ extension type _JsHbExports._(JSObject _) implements JSObject {
 
 const int _hbMemoryModeReadonly = 1;
 const int _hbClusterLevelMonotoneGraphemes = 0;
+const Duration _wasmLoadTimeout = Duration(seconds: 15);
 
 final class _HarfBuzzWasmRuntime {
   _HarfBuzzWasmRuntime._(this.exports) {
@@ -367,7 +369,15 @@ final class _HarfBuzzWasmRuntime {
     imports['wasi_snapshot_preview1'] = wasi;
     imports['env'] = env;
 
-    final result = await _wasmInstantiateBuffer(wasmBuffer, imports).toDart;
+    final result = await _wasmInstantiateBuffer(wasmBuffer, imports).toDart
+        .timeout(
+          _wasmLoadTimeout,
+          onTimeout: () => throw TimeoutException(
+            'Timed out after ${_wasmLoadTimeout.inSeconds}s during '
+            'WebAssembly.instantiate(harfbuzz.wasm)',
+            _wasmLoadTimeout,
+          ),
+        );
     final exports = result.instance.exports as _JsHbExports;
     memory = exports.memory;
     exports.wasmCallCtors();
@@ -378,10 +388,34 @@ final class _HarfBuzzWasmRuntime {
     final candidates = _candidateWasmUrls();
     final errors = <String>[];
     for (final url in candidates) {
+      final controller = web.AbortController();
       try {
-        final response = await web.window.fetch(url.toJS).toDart;
+        final response = await web.window
+            .fetch(url.toJS, web.RequestInit(signal: controller.signal))
+            .toDart
+            .timeout(
+              _wasmLoadTimeout,
+              onTimeout: () {
+                controller.abort();
+                throw TimeoutException(
+                  'Timed out after ${_wasmLoadTimeout.inSeconds}s during fetch '
+                  'for harfbuzz.wasm ($url)',
+                  _wasmLoadTimeout,
+                );
+              },
+            );
         if (response.ok) {
-          final buf = await response.arrayBuffer().toDart;
+          final buf = await response.arrayBuffer().toDart.timeout(
+            _wasmLoadTimeout,
+            onTimeout: () {
+              controller.abort();
+              throw TimeoutException(
+                'Timed out after ${_wasmLoadTimeout.inSeconds}s during '
+                'arrayBuffer() for harfbuzz.wasm ($url)',
+                _wasmLoadTimeout,
+              );
+            },
+          );
           final header = buf.toDart.asUint8List();
           // Verify Wasm magic header: \0asm
           if (header.length >= 4 &&

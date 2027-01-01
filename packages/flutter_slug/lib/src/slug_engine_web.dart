@@ -185,19 +185,30 @@ final class SlugEngineBackend {
   }
 
   static Future<String> _loadShaderText(String fileName) async {
+    // Prefer the compile-time embedded shader sources (verified byte-for-byte
+    // against `shaders/` by shader_parity_suite_io.dart) so Web startup performs
+    // zero async AssetManifest / rootBundle network requests.
+    final embedded = kSlugWebFallbackShaderSources[fileName];
+    if (embedded != null) {
+      return embedded;
+    }
     for (final key in [
       'packages/flutter_slug/shaders/$fileName',
       'shaders/$fileName',
     ]) {
       try {
-        return await rootBundle.loadString(key);
+        return await rootBundle
+            .loadString(key)
+            .timeout(
+              const Duration(seconds: 15),
+              onTimeout: () => throw TimeoutException(
+                'Timed out after 15s loading shader asset "$key".',
+                const Duration(seconds: 15),
+              ),
+            );
       } on Object {
-        // Try next asset key or fallback below (needed under flutter test web).
+        // Try next asset key.
       }
-    }
-    final fallback = kSlugWebFallbackShaderSources[fileName];
-    if (fallback != null) {
-      return fallback;
     }
     throw StateError('Unable to load GLSL shader source "$fileName".');
   }
@@ -2036,7 +2047,16 @@ final class SlugEngineBackend {
       'webglcontextrestored',
       _contextRestoredHandler,
     );
-    _releaseGpuResources(deleteObjects: !_gl.isContextLost());
+    final wasLost = _gl.isContextLost();
+    _releaseGpuResources(deleteObjects: !wasLost);
+    if (!wasLost) {
+      final loseExt = _gl.getExtension('WEBGL_lose_context');
+      if (loseExt != null && loseExt.isA<web.WEBGL_lose_context>()) {
+        (loseExt as web.WEBGL_lose_context).loseContext();
+      }
+    }
+    _canvas.width = 0;
+    _canvas.height = 0;
     _colorGlyphCache.clear();
     _uploadedAtlas = null;
     _internalAccumulator = null;
