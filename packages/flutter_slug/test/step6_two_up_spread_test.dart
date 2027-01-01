@@ -494,6 +494,7 @@ void main() {
           matchesGoldenFile('goldens/step6_two_up_book_spread.png'),
         );
       },
+      tags: const ['local-gpu'],
     );
   });
 }

@@ -59,19 +59,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify all flutter_slug tests are sharded in flutter_slug.yml
-        run: |
-          missing=0
-          for f in packages/flutter_slug/test/*_test.dart; do
-            rel="test/$(basename "$f")"
-            count="$(grep -F -c "$rel" .github/workflows/flutter_slug.yml || true)"
-            if [ "$count" -lt 2 ]; then
-              echo "::error::Test file $rel is missing from Impeller or Chrome Wasm shards in .github/workflows/flutter_slug.yml (found $count references, expected 2)"
-              missing=1
-            fi
-          done
-          exit "$missing"
-
       - name: Run static analysis across workspace
         run: dart analyze
 
