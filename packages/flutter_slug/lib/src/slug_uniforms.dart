@@ -7,7 +7,7 @@ import 'package:vector_math/vector_math_64.dart' show Matrix4;
 import 'deformer.dart';
 import 'tuning.dart';
 
-/// Byte offsets of `VertUniforms` (`std140` layout = 144 bytes).
+/// Byte offsets of `VertUniforms` (`std140` layout = 160 bytes).
 final class VertUniformOffsets {
   /// Creates reflected or `std140` byte offsets for `VertUniforms`.
   const VertUniformOffsets({
@@ -18,17 +18,19 @@ final class VertUniformOffsets {
     required this.deformerParams,
     required this.deformerExtra,
     required this.sheetRect,
+    required this.motionHeader,
   });
 
   /// Canonical GLSL `std140` offsets used by WebGL2 and as reflection fallback.
   static const VertUniformOffsets std140 = VertUniformOffsets(
-    totalSize: 144,
+    totalSize: 160,
     planarTransform: 0,
     viewportAndFb: 64,
     deformerHeader: 80,
     deformerParams: 96,
     deformerExtra: 112,
     sheetRect: 128,
+    motionHeader: 144,
   );
 
   /// Total byte size of the `VertUniforms` struct.
@@ -51,6 +53,9 @@ final class VertUniformOffsets {
 
   /// Byte offset of `vec4 u_sheetRect`.
   final int sheetRect;
+
+  /// Byte offset of `vec4 u_motionHeader`.
+  final int motionHeader;
 }
 
 /// Byte offsets of `SlugFragUniforms` (`std140` layout = 48 bytes).
@@ -107,6 +112,37 @@ final class SpriteFragUniformOffsets {
 
   /// Byte offset of `vec4 u_spriteParams`.
   final int spriteParams;
+
+  /// Byte offset of `vec4 u_curlGeom`.
+  final int curlGeom;
+
+  /// Byte offset of `vec4 u_curlParams`.
+  final int curlParams;
+}
+
+/// Byte offsets of `DecorFragUniforms` (`std140` layout = 48 bytes).
+final class DecorFragUniformOffsets {
+  /// Creates reflected or `std140` byte offsets for `DecorFragUniforms`.
+  const DecorFragUniformOffsets({
+    required this.totalSize,
+    required this.decorParams,
+    required this.curlGeom,
+    required this.curlParams,
+  });
+
+  /// Canonical GLSL `std140` offsets.
+  static const DecorFragUniformOffsets std140 = DecorFragUniformOffsets(
+    totalSize: 48,
+    decorParams: 0,
+    curlGeom: 16,
+    curlParams: 32,
+  );
+
+  /// Total byte size of `DecorFragUniforms`.
+  final int totalSize;
+
+  /// Byte offset of `vec4 u_decorParams`.
+  final int decorParams;
 
   /// Byte offset of `vec4 u_curlGeom`.
   final int curlGeom;
@@ -398,6 +434,8 @@ abstract final class SlugUniformPacking {
     required SlugDeformer deformer,
     ui.Rect? sheetRect,
     ResolvedCylinderFold? cylinderFold,
+    int motionBaseCluster = 0,
+    int motionClusterCount = 0,
   }) {
     final rect = sheetRect ?? (ui.Offset.zero & logicalSize);
     final matrix = switch (deformer) {
@@ -424,7 +462,7 @@ abstract final class SlugUniformPacking {
       deformerKind(deformer),
       specularIntensity(deformer),
       waveZMultiplier,
-      cameraDistance(deformer, rect),
+      0.0,
     );
 
     switch (deformer) {
@@ -489,6 +527,14 @@ abstract final class SlugUniformPacking {
       rect.width,
       rect.height,
     );
+    _writeVec4(
+      data,
+      offsets.motionHeader,
+      motionBaseCluster.toDouble(),
+      motionClusterCount.toDouble(),
+      0.0,
+      cameraDistance(deformer, rect),
+    );
   }
 
   /// Packs `SlugFragUniforms` in little-endian float32.
@@ -533,6 +579,7 @@ abstract final class SlugUniformPacking {
     required ByteData data,
     required SpriteFragUniformOffsets offsets,
     required SlugDeformer deformer,
+    required SlugTuning tuning,
     ResolvedCylinderFold? curlShadow,
     double curlActive = 0.0,
     double layerMode = 0.0,
@@ -543,7 +590,44 @@ abstract final class SlugUniformPacking {
       offsets.spriteParams,
       specularIntensity(deformer),
       shadingStrength(deformer),
+      tuning.debugOverlay.index.toDouble(),
       0.0,
+    );
+    _writeVec4(
+      data,
+      offsets.curlGeom,
+      shadow.foldOriginX,
+      shadow.foldOriginY,
+      shadow.dirX,
+      shadow.dirY,
+    );
+    _writeVec4(
+      data,
+      offsets.curlParams,
+      shadow.radius,
+      curlActive,
+      layerMode,
+      shadow.maxCurlS,
+    );
+  }
+
+  /// Packs `DecorFragUniforms` in little-endian float32.
+  static void packDecorFragUniforms({
+    required ByteData data,
+    required DecorFragUniformOffsets offsets,
+    required SlugDeformer deformer,
+    required SlugTuning tuning,
+    ResolvedCylinderFold? curlShadow,
+    double curlActive = 0.0,
+    double layerMode = 0.0,
+  }) {
+    final shadow = curlShadow ?? ResolvedCylinderFold.inactive;
+    _writeVec4(
+      data,
+      offsets.decorParams,
+      specularIntensity(deformer),
+      shadingStrength(deformer),
+      tuning.debugOverlay.index.toDouble(),
       0.0,
     );
     _writeVec4(

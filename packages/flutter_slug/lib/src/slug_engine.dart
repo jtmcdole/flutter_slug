@@ -12,7 +12,7 @@ import 'tuning.dart';
 
 /// Core GPU rendering engine owning Slug shader pipelines, VRAM atlases, the
 /// bounded 4-slot native color ring, hardware stencil attachment, dynamic emoji
-/// sprite atlas, and LRU mesh cache.
+/// sprite atlas, per-cluster motion lookup table, and LRU mesh cache.
 ///
 /// Native platforms bind `flutter_gpu` (Impeller); Web binds a zero-PlatformView
 /// WebGL2 `OffscreenCanvas` exported synchronously via `transferToImageBitmap`.
@@ -39,9 +39,17 @@ final class SlugEngine {
   /// Most recently uploaded [SlugAtlas], or `null` if none has been uploaded.
   SlugAtlas? get currentAtlas => _backend.currentAtlas;
 
+  /// Monotonic counter incremented whenever the underlying curve or band atlas
+  /// is fully replaced (used to invalidate retained surface signatures).
+  int get atlasEpoch => _backend.atlasEpoch;
+
   /// Number of color render-target textures currently allocated in the ring
   /// (`<= tuning.colorRingSlots` on native; `1` on Web).
   int get colorRingTextureCount => _backend.colorRingTextureCount;
+
+  /// Number of ring-isolated retained surface snapshots currently held by
+  /// widgets (`0` once all widgets invalidate or dispose).
+  int get retainedSnapshotCount => _backend.retainedSnapshotCount;
 
   /// Number of hardware depth-stencil buffers currently retained (`0` before
   /// first render or after [dispose], `1` once allocated).
@@ -94,9 +102,14 @@ final class SlugEngine {
     colorPaletteIndex: colorPaletteIndex,
   );
 
-  /// Renders a single Slug typography layer into the next color-ring slot and
-  /// returns a caller-owned [ui.Image] (which must be disposed immediately
-  /// after `Canvas.drawImageRect`).
+  /// Renders a single Slug typography layer into the next color-ring slot (or
+  /// a ring-isolated snapshot texture when [isolateOutput] is `true`) and
+  /// returns a caller-owned [ui.Image].
+  ///
+  /// Live frames (`isolateOutput: false`) must be disposed immediately after
+  /// `Canvas.drawImageRect`. Isolated retained snapshots (`isolateOutput: true`)
+  /// should be released via [releaseRetainedImage] upon invalidation or widget
+  /// disposal.
   ui.Image? renderFrame({
     required ui.Size logicalSize,
     required double devicePixelRatio,
@@ -108,6 +121,13 @@ final class SlugEngine {
     ui.Color backgroundColor = const ui.Color(0x00000000),
     Object? meshCacheKey,
     SlugGlyphMotionModifier motion = const .none(),
+    ui.TextRange? selection,
+    ui.Color selectionColor = const ui.Color(0x553B82F6),
+    int? caretOffset,
+    SlugTextAffinity caretAffinity = .downstream,
+    ui.Color? caretColor,
+    double caretWidth = 2.0,
+    bool isolateOutput = false,
     SlugTuning? tuning,
     SlugTelemetryController? telemetry,
   }) => _backend.renderFrame(
@@ -121,6 +141,13 @@ final class SlugEngine {
     backgroundColor: backgroundColor,
     meshCacheKey: meshCacheKey,
     motion: motion,
+    selection: selection,
+    selectionColor: selectionColor,
+    caretOffset: caretOffset,
+    caretAffinity: caretAffinity,
+    caretColor: caretColor,
+    caretWidth: caretWidth,
+    isolateOutput: isolateOutput,
     tuning: tuning ?? this.tuning,
     telemetry: telemetry,
   );
@@ -132,13 +159,15 @@ final class SlugEngine {
   /// hardware stencil bits from topmost to bottommost so occluded background
   /// pixels never execute `slug_text.frag`'s 16-band curve loops.
   ///
-  /// Callers own the returned [ui.Image] handle and must dispose it immediately
-  /// after `Canvas.drawImageRect`.
+  /// When [isolateOutput] is `true`, renders into a dedicated texture that
+  /// never aliases the shared 4-slot color ring; callers should release the
+  /// returned snapshot via [releaseRetainedImage].
   ui.Image? renderLayers({
     required ui.Size logicalSize,
     required double devicePixelRatio,
     required List<SlugLayer> layers,
     ui.Color backgroundColor = const ui.Color(0x00000000),
+    bool isolateOutput = false,
     SlugTuning? tuning,
     SlugTelemetryController? telemetry,
   }) => _backend.renderLayers(
@@ -146,7 +175,27 @@ final class SlugEngine {
     devicePixelRatio: devicePixelRatio,
     layers: layers,
     backgroundColor: backgroundColor,
+    isolateOutput: isolateOutput,
     tuning: tuning ?? this.tuning,
+    telemetry: telemetry,
+  );
+
+  /// Disposes a retained [ui.Image] previously produced with
+  /// `isolateOutput: true` and decrements [retainedSnapshotCount].
+  void releaseRetainedImage(ui.Image image) =>
+      _backend.releaseRetainedImage(image);
+
+  /// Records a zero-GPU-draw [SlugRenderPath.retainedCache] telemetry sample
+  /// synchronized with this engine's monotonic frame counter and clock.
+  void recordRetainedCacheHit({
+    required int framebufferWidth,
+    required int framebufferHeight,
+    required double cpuEncodeMs,
+    SlugTelemetryController? telemetry,
+  }) => _backend.recordRetainedCacheHit(
+    framebufferWidth: framebufferWidth,
+    framebufferHeight: framebufferHeight,
+    cpuEncodeMs: cpuEncodeMs,
     telemetry: telemetry,
   );
 

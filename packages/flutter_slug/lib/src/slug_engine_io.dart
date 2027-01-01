@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_gpu/gpu.dart' as gpu;
 import 'package:slug_font/slug_font.dart';
 import 'package:vector_math/vector_math.dart' as vm;
@@ -11,6 +12,7 @@ import 'deformer.dart';
 import 'glyph_motion.dart';
 import 'slug_layer.dart';
 import 'slug_mesh_builder.dart';
+import 'slug_motion_table.dart';
 import 'slug_paint_table.dart';
 import 'slug_render_plan.dart';
 import 'slug_sprite_atlas.dart';
@@ -66,6 +68,7 @@ VertUniformOffsets _reflectVertOffsets(gpu.UniformSlot slot) {
     deformerParams: slot.getMemberOffsetInBytes('u_deformerParams') ?? 96,
     deformerExtra: slot.getMemberOffsetInBytes('u_deformerExtra') ?? 112,
     sheetRect: slot.getMemberOffsetInBytes('u_sheetRect') ?? 128,
+    motionHeader: slot.getMemberOffsetInBytes('u_motionHeader') ?? 144,
   );
 }
 
@@ -84,6 +87,16 @@ SpriteFragUniformOffsets _reflectSpriteFragOffsets(gpu.UniformSlot slot) {
   return SpriteFragUniformOffsets(
     totalSize: math.max(size, SpriteFragUniformOffsets.std140.totalSize),
     spriteParams: slot.getMemberOffsetInBytes('u_spriteParams') ?? 0,
+    curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 16,
+    curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 32,
+  );
+}
+
+DecorFragUniformOffsets _reflectDecorFragOffsets(gpu.UniformSlot slot) {
+  final size = slot.sizeInBytes ?? DecorFragUniformOffsets.std140.totalSize;
+  return DecorFragUniformOffsets(
+    totalSize: math.max(size, DecorFragUniformOffsets.std140.totalSize),
+    decorParams: slot.getMemberOffsetInBytes('u_decorParams') ?? 0,
     curlGeom: slot.getMemberOffsetInBytes('u_curlGeom') ?? 16,
     curlParams: slot.getMemberOffsetInBytes('u_curlParams') ?? 32,
   );
@@ -121,6 +134,7 @@ final class SlugEngineBackend {
     required gpu.RenderPipeline slugPipeline,
     required gpu.RenderPipeline spritePipeline,
     required gpu.RenderPipeline sheetPipeline,
+    required gpu.RenderPipeline decorPipeline,
     required gpu.DeviceBuffer flatSheetVerts,
     required gpu.DeviceBuffer flatSheetIndices,
     required int flatSheetIndexCount,
@@ -133,11 +147,14 @@ final class SlugEngineBackend {
     required gpu.Texture bandTexture,
     required gpu.Texture paintTexture,
     required gpu.Texture spriteTexture,
+    required gpu.Texture identityMotionTexture,
+    required gpu.Texture motionTexture,
   }) : _tuning = tuning,
        _shaderLibrary = shaderLibrary,
        _slugPipeline = slugPipeline,
        _spritePipeline = spritePipeline,
        _sheetPipeline = sheetPipeline,
+       _decorPipeline = decorPipeline,
        _flatSheetVerts = flatSheetVerts,
        _flatSheetIndices = flatSheetIndices,
        _flatSheetIndexCount = flatSheetIndexCount,
@@ -150,6 +167,8 @@ final class SlugEngineBackend {
        _bandTexture = bandTexture,
        _paintTexture = paintTexture,
        _spriteTexture = spriteTexture,
+       _identityMotionTexture = identityMotionTexture,
+       _motionTexture = motionTexture,
        _hostBuffer = gpu.gpuContext.createHostBuffer(),
        _slugVertUniformSlot = slugPipeline.vertexShader.getUniformSlot(
          'VertUniforms',
@@ -168,6 +187,18 @@ final class SlugEngineBackend {
        ),
        _sheetFragUniformSlot = sheetPipeline.fragmentShader.getUniformSlot(
          'SheetFragUniforms',
+       ),
+       _decorVertUniformSlot = decorPipeline.vertexShader.getUniformSlot(
+         'VertUniforms',
+       ),
+       _decorFragUniformSlot = decorPipeline.fragmentShader.getUniformSlot(
+         'DecorFragUniforms',
+       ),
+       _slugMotionTexSlot = slugPipeline.vertexShader.getUniformSlot(
+         'u_motionTex',
+       ),
+       _spriteMotionTexSlot = spritePipeline.vertexShader.getUniformSlot(
+         'u_motionTex',
        ),
        _curveTexSlot = slugPipeline.fragmentShader.getUniformSlot(
          'u_curveTex',
@@ -190,11 +221,15 @@ final class SlugEngineBackend {
        ),
        _sheetFragOffsets = _reflectSheetFragOffsets(
          sheetPipeline.fragmentShader.getUniformSlot('SheetFragUniforms'),
+       ),
+       _decorFragOffsets = _reflectDecorFragOffsets(
+         decorPipeline.fragmentShader.getUniformSlot('DecorFragUniforms'),
        ) {
     _vertScratch = ByteData(_vertOffsets.totalSize);
     _slugFragScratch = ByteData(_slugFragOffsets.totalSize);
     _spriteFragScratch = ByteData(_spriteFragOffsets.totalSize);
     _sheetFragScratch = ByteData(_sheetFragOffsets.totalSize);
+    _decorFragScratch = ByteData(_decorFragOffsets.totalSize);
     _rebuildSlugBindingSet();
     _rebuildSpriteBindingSet();
   }
@@ -232,6 +267,16 @@ final class SlugEngineBackend {
         destinationAlphaBlendFactor: gpu.BlendFactor.oneMinusSourceAlpha,
       );
 
+  static final gpu.ColorBlendEquation _additiveOverdraw =
+      gpu.ColorBlendEquation(
+        colorBlendOperation: gpu.BlendOperation.add,
+        sourceColorBlendFactor: gpu.BlendFactor.one,
+        destinationColorBlendFactor: gpu.BlendFactor.one,
+        alphaBlendOperation: gpu.BlendOperation.add,
+        sourceAlphaBlendFactor: gpu.BlendFactor.one,
+        destinationAlphaBlendFactor: gpu.BlendFactor.one,
+      );
+
   static final gpu.StencilConfig _disabledStencilConfig = gpu.StencilConfig(
     compareFunction: gpu.CompareFunction.always,
     readMask: 0x00,
@@ -248,13 +293,17 @@ final class SlugEngineBackend {
     final spriteFrag = lib['EmojiSpriteFragment'];
     final sheetVert = lib['SheetSurfaceVertex'];
     final sheetFrag = lib['SheetSurfaceFragment'];
+    final decorVert = lib['DecorQuadVertex'];
+    final decorFrag = lib['DecorQuadFragment'];
 
     if (slugVert == null ||
         slugFrag == null ||
         spriteVert == null ||
         spriteFrag == null ||
         sheetVert == null ||
-        sheetFrag == null) {
+        sheetFrag == null ||
+        decorVert == null ||
+        decorFrag == null) {
       throw StateError(
         'Missing required shader entrypoints in flutter_slug.shaderbundle.',
       );
@@ -274,6 +323,11 @@ final class SlugEngineBackend {
       sheetVert,
       sheetFrag,
       vertexLayout: _sheetVertexLayout(),
+    );
+    final decorPipeline = gpu.gpuContext.createRenderPipeline(
+      decorVert,
+      decorFrag,
+      vertexLayout: _decorVertexLayout(),
     );
 
     final (flatVertsData, flatIdxData) = SlugMeshBuilder.buildSheetGrid(1, 1);
@@ -332,6 +386,19 @@ final class SlugEngineBackend {
       format: gpu.PixelFormat.r8g8b8a8UNormInt,
       bytes: Uint8List(kSlugSpriteAtlasWidth * 4).buffer.asByteData(),
     );
+    final identityMotionData = Float32List.fromList([0.0, 0.0, 1.0, 0.0]);
+    final identityMotionTex = _createTextureWithBytes(
+      width: 1,
+      height: 1,
+      format: gpu.PixelFormat.r32g32b32a32Float,
+      bytes: identityMotionData.buffer.asByteData(),
+    );
+    final motionTex = _createTextureWithBytes(
+      width: kSlugMotionTexWidth,
+      height: 1,
+      format: gpu.PixelFormat.r32g32b32a32Float,
+      bytes: Float32List(kSlugMotionTexWidth * 4).buffer.asByteData(),
+    );
 
     return SlugEngineBackend._(
       tuning: tuning,
@@ -339,6 +406,7 @@ final class SlugEngineBackend {
       slugPipeline: slugPipeline,
       spritePipeline: spritePipeline,
       sheetPipeline: sheetPipeline,
+      decorPipeline: decorPipeline,
       flatSheetVerts: flatSheetVerts,
       flatSheetIndices: flatSheetIndices,
       flatSheetIndexCount: flatIdxData.length,
@@ -351,6 +419,8 @@ final class SlugEngineBackend {
       bandTexture: bandTex,
       paintTexture: paintTex,
       spriteTexture: spriteTex,
+      identityMotionTexture: identityMotionTex,
+      motionTexture: motionTex,
     );
   }
 
@@ -426,6 +496,16 @@ final class SlugEngineBackend {
               format: gpu.VertexFormat.float32x4,
               offsetInBytes: 96,
             ),
+            gpu.VertexAttribute(
+              name: 'a_clusterMeta',
+              format: gpu.VertexFormat.float32x4,
+              offsetInBytes: 112,
+            ),
+            gpu.VertexAttribute(
+              name: 'a_gridCoord',
+              format: gpu.VertexFormat.float32x4,
+              offsetInBytes: 128,
+            ),
           ],
         ),
       ],
@@ -453,6 +533,16 @@ final class SlugEngineBackend {
               format: gpu.VertexFormat.float32x4,
               offsetInBytes: 16,
             ),
+            gpu.VertexAttribute(
+              name: 'a_clusterMeta',
+              format: gpu.VertexFormat.float32x4,
+              offsetInBytes: 32,
+            ),
+            gpu.VertexAttribute(
+              name: 'a_gridCoord',
+              format: gpu.VertexFormat.float32x4,
+              offsetInBytes: 48,
+            ),
           ],
         ),
       ],
@@ -469,6 +559,28 @@ final class SlugEngineBackend {
               name: 'a_uv',
               format: gpu.VertexFormat.float32x2,
               offsetInBytes: 0,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static gpu.VertexLayout _decorVertexLayout() {
+    return const gpu.VertexLayout(
+      buffers: [
+        gpu.VertexBuffer(
+          strideInBytes: SlugBuiltMesh.decorBytesPerVertex,
+          attributes: [
+            gpu.VertexAttribute(
+              name: 'a_localPos',
+              format: gpu.VertexFormat.float32x2,
+              offsetInBytes: 0,
+            ),
+            gpu.VertexAttribute(
+              name: 'a_color',
+              format: gpu.VertexFormat.float32x4,
+              offsetInBytes: 8,
             ),
           ],
         ),
@@ -519,6 +631,7 @@ final class SlugEngineBackend {
   final gpu.RenderPipeline _slugPipeline;
   final gpu.RenderPipeline _spritePipeline;
   final gpu.RenderPipeline _sheetPipeline;
+  final gpu.RenderPipeline _decorPipeline;
 
   final gpu.DeviceBuffer _flatSheetVerts;
   final gpu.DeviceBuffer _flatSheetIndices;
@@ -538,6 +651,10 @@ final class SlugEngineBackend {
   final gpu.UniformSlot _spriteFragUniformSlot;
   final gpu.UniformSlot _sheetVertUniformSlot;
   final gpu.UniformSlot _sheetFragUniformSlot;
+  final gpu.UniformSlot _decorVertUniformSlot;
+  final gpu.UniformSlot _decorFragUniformSlot;
+  final gpu.UniformSlot _slugMotionTexSlot;
+  final gpu.UniformSlot _spriteMotionTexSlot;
   final gpu.UniformSlot _curveTexSlot;
   final gpu.UniformSlot _bandTexSlot;
   final gpu.UniformSlot _paintTexSlot;
@@ -547,16 +664,20 @@ final class SlugEngineBackend {
   final SlugFragUniformOffsets _slugFragOffsets;
   final SpriteFragUniformOffsets _spriteFragOffsets;
   final SheetFragUniformOffsets _sheetFragOffsets;
+  final DecorFragUniformOffsets _decorFragOffsets;
 
   late final ByteData _vertScratch;
   late final ByteData _slugFragScratch;
   late final ByteData _spriteFragScratch;
   late final ByteData _sheetFragScratch;
+  late final ByteData _decorFragScratch;
 
   gpu.Texture _curveTexture;
   gpu.Texture _bandTexture;
   gpu.Texture _paintTexture;
   gpu.Texture _spriteTexture;
+  final gpu.Texture _identityMotionTexture;
+  gpu.Texture _motionTexture;
   late gpu.BindingSet _slugTextureBindingSet;
   late gpu.BindingSet _spriteTextureBindingSet;
 
@@ -568,6 +689,7 @@ final class SlugEngineBackend {
   SlugAtlasAccumulator? _internalAccumulator;
   final SlugPaintTable _paintTable = SlugPaintTable();
   final SlugSpriteAtlas _spriteAtlas = SlugSpriteAtlas();
+  final SlugMotionTable _motionTable = SlugMotionTable();
   final Map<(SlugGlyphKey, int), SlugColorGlyph?> _colorGlyphCache = {};
 
   final LinkedHashMap<Object, _GpuMeshBuffers> _meshCache =
@@ -576,8 +698,14 @@ final class SlugEngineBackend {
   List<gpu.Texture> _colorRing = const [];
   gpu.Texture? _depthStencilTexture;
   int _colorRingCursor = 0;
+  int _colorRingUsesThisFrame = 0;
   int _fbWidth = 0;
   int _fbHeight = 0;
+  int _activeRetainedSnapshotCount = 0;
+  int _hostBufferBytesThisCycle = 0;
+  bool _postFrameResetScheduled = false;
+
+  static const int _hostBufferSafeCycleBytes = 512 * 1024;
 
   int _frameIndex = 0;
   int _fullAtlasUploadCount = 0;
@@ -595,8 +723,14 @@ final class SlugEngineBackend {
   /// Most recently uploaded [SlugAtlas].
   SlugAtlas? get currentAtlas => _uploadedAtlas;
 
+  /// Monotonic full-atlas epoch counter.
+  int get atlasEpoch => _atlasEpoch;
+
   /// Number of color render targets allocated in the bounded ring.
   int get colorRingTextureCount => _colorRing.length;
+
+  /// Number of live ring-isolated retained surface snapshots.
+  int get retainedSnapshotCount => _activeRetainedSnapshotCount;
 
   /// Number of depth-stencil textures currently retained (`0` or `1`).
   int get stencilTextureCount => _depthStencilTexture != null ? 1 : 0;
@@ -920,7 +1054,8 @@ final class SlugEngineBackend {
     return combinedDelta;
   }
 
-  /// Renders a single Slug layer into the next color-ring slot.
+  /// Renders a single Slug layer into the next color-ring slot (or an isolated
+  /// retained texture when [isolateOutput] is `true`).
   ui.Image? renderFrame({
     required ui.Size logicalSize,
     required double devicePixelRatio,
@@ -932,6 +1067,13 @@ final class SlugEngineBackend {
     ui.Color backgroundColor = const ui.Color(0x00000000),
     Object? meshCacheKey,
     SlugGlyphMotionModifier motion = const .none(),
+    ui.TextRange? selection,
+    ui.Color selectionColor = const ui.Color(0x553B82F6),
+    int? caretOffset,
+    SlugTextAffinity caretAffinity = .downstream,
+    ui.Color? caretColor,
+    double caretWidth = 2.0,
+    bool isolateOutput = false,
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) => renderLayers(
@@ -946,9 +1088,16 @@ final class SlugEngineBackend {
         contentOffset: contentOffset,
         meshCacheKey: meshCacheKey,
         motion: motion,
+        selection: selection,
+        selectionColor: selectionColor,
+        caretOffset: caretOffset,
+        caretAffinity: caretAffinity,
+        caretColor: caretColor,
+        caretWidth: caretWidth,
       ),
     ],
     backgroundColor: backgroundColor,
+    isolateOutput: isolateOutput,
     tuning: tuning,
     telemetry: telemetry,
   );
@@ -960,6 +1109,7 @@ final class SlugEngineBackend {
     required double devicePixelRatio,
     required List<SlugLayer> layers,
     ui.Color backgroundColor = const ui.Color(0x00000000),
+    bool isolateOutput = false,
     required SlugTuning tuning,
     SlugTelemetryController? telemetry,
   }) {
@@ -978,47 +1128,152 @@ final class SlugEngineBackend {
 
       final physW = math.max(1, (logicalSize.width * devicePixelRatio).ceil());
       final physH = math.max(1, (logicalSize.height * devicePixelRatio).ceil());
-      _ensureRenderTargets(physW, physH, tuning.colorRingSlots);
 
       final plan = SlugRenderPlan.build(
         layers: layers,
         logicalSize: logicalSize,
       );
 
-      // Build/resolve all glyph meshes BEFORE opening the render pass so any
-      // newly discovered COLRv1 gradients or emoji sprites upload cleanly first.
+      final gpu.Texture colorTexture;
+      final gpu.DepthStencilAttachment? depthStencilAttachment;
+
+      final bool inFlutterFramePaint = _isInFlutterFramePaint();
+      if (inFlutterFramePaint) {
+        _schedulePostFrameReset();
+      }
+
+      if (isolateOutput) {
+        // Dedicated widget-owned texture NEVER aliases the shared 4-slot
+        // _colorRing (Hardware Invariant #3 + Ring-Isolation Rule).
+        colorTexture = gpu.gpuContext.createTexture(
+          gpu.StorageMode.devicePrivate,
+          physW,
+          physH,
+          format: _colorFormat,
+          enableRenderTargetUsage: true,
+          enableShaderReadUsage: true,
+        );
+        if (plan.usesStencil) {
+          _ensureDepthStencil(physW, physH);
+          depthStencilAttachment = gpu.DepthStencilAttachment(
+            texture: _depthStencilTexture!,
+            depthLoadAction: gpu.LoadAction.clear,
+            depthStoreAction: gpu.StoreAction.dontCare,
+            depthClearValue: 1.0,
+            stencilLoadAction: gpu.LoadAction.clear,
+            stencilStoreAction: gpu.StoreAction.dontCare,
+            stencilClearValue: 0,
+          );
+        } else {
+          depthStencilAttachment = null;
+        }
+      } else {
+        _ensureRenderTargets(physW, physH, tuning.colorRingSlots);
+        if (inFlutterFramePaint &&
+            _colorRingUsesThisFrame >= _colorRing.length) {
+          // More than `colorRingSlots` live surfaces of the exact same size
+          // painted inside one Flutter frame before DisplayList execution:
+          // emit a one-shot transient texture so earlier pending DisplayList
+          // draws in this frame are never overwritten while keeping
+          // `_colorRing` strictly bounded at `colorRingSlots`.
+          colorTexture = gpu.gpuContext.createTexture(
+            gpu.StorageMode.devicePrivate,
+            physW,
+            physH,
+            format: _colorFormat,
+            enableRenderTargetUsage: true,
+            enableShaderReadUsage: true,
+          );
+        } else {
+          colorTexture = _colorRing[_colorRingCursor];
+          _colorRingCursor = (_colorRingCursor + 1) % _colorRing.length;
+          if (inFlutterFramePaint) {
+            _colorRingUsesThisFrame++;
+          }
+        }
+        depthStencilAttachment = gpu.DepthStencilAttachment(
+          texture: _depthStencilTexture!,
+          depthLoadAction: gpu.LoadAction.clear,
+          depthStoreAction: gpu.StoreAction.dontCare,
+          depthClearValue: 1.0,
+          stencilLoadAction: gpu.LoadAction.clear,
+          stencilStoreAction: gpu.StoreAction.dontCare,
+          stencilClearValue: 0,
+        );
+      }
+
+      // Build/resolve all glyph meshes, motion slices, and selection/caret
+      // decoration geometry BEFORE opening the render pass.
       var meshBuildMs = 0.0;
       final subPassMeshes = List<_GpuMeshBuffers?>.filled(
         plan.subPasses.length,
         null,
       );
-      final atlas = _uploadedAtlas;
-      if (atlas != null) {
-        for (var i = 0; i < plan.subPasses.length; i++) {
-          final sp = plan.subPasses[i];
-          final layout = sp.inkLayout;
-          if (layout == null || layout.glyphs.isEmpty) continue;
-          final (mesh, builtMs) = _resolveOrBuildMesh(
-            layout: layout,
-            atlas: atlas,
-            lod: sp.deformer.meshLod,
-            inkColor: sp.inkColor,
-            colorPaletteIndex: sp.colorPaletteIndex,
-            contentOffset: sp.contentOffset,
-            mirrorAxisX: sp.mirrorAxisX,
-            explicitCacheKey: sp.meshCacheKey,
-            maxCachedMeshes: tuning.maxCachedMeshes,
+      final subPassMotions =
+          List<({int baseCluster, int clusterCount})>.filled(
+            plan.subPasses.length,
+            (baseCluster: 0, clusterCount: 0),
           );
-          subPassMeshes[i] = mesh;
-          meshBuildMs += builtMs;
+      final subPassDecors =
+          List<({Float32List vertices, Uint32List indices, int triangleCount})?>
+              .filled(plan.subPasses.length, null);
+
+      _motionTable.reset();
+      final atlas = _uploadedAtlas;
+      for (var i = 0; i < plan.subPasses.length; i++) {
+        final sp = plan.subPasses[i];
+        if (sp.decorations.isNotEmpty) {
+          final builtDecor = SlugMeshBuilder.buildDecorationMesh(
+            decorations: sp.decorations,
+            lod: sp.deformer.meshLod,
+            mirrorAxisX: sp.mirrorAxisX,
+          );
+          if (builtDecor.indices.isNotEmpty) {
+            subPassDecors[i] = builtDecor;
+          }
         }
+        final layout = sp.inkLayout;
+        if (atlas == null || layout == null || layout.glyphs.isEmpty) {
+          continue;
+        }
+        final (mesh, builtMs) = _resolveOrBuildMesh(
+          layout: layout,
+          atlas: atlas,
+          lod: sp.deformer.meshLod,
+          inkColor: sp.inkColor,
+          colorPaletteIndex: sp.colorPaletteIndex,
+          contentOffset: sp.contentOffset,
+          mirrorAxisX: sp.mirrorAxisX,
+          explicitCacheKey: sp.meshCacheKey,
+          maxCachedMeshes: tuning.maxCachedMeshes,
+        );
+        subPassMeshes[i] = mesh;
+        meshBuildMs += builtMs;
+        subPassMotions[i] = _motionTable.append(
+          motion: sp.motion,
+          layoutClusterCount: layout.clusters.length,
+        );
       }
 
       _syncAuxTextures();
-      _hostBuffer.reset();
+      _syncMotionTexture();
+      // Rotate HostBuffer once per Flutter frame (via post-frame callback) or
+      // when approaching the safe per-block budget so multiple SlugText widgets
+      // sharing one engine within a single frame NEVER overwrite each other's
+      // in-flight uniform buffer ranges.
+      if (!inFlutterFramePaint &&
+          _hostBufferBytesThisCycle >= _hostBufferSafeCycleBytes) {
+        _hostBuffer.reset();
+        _hostBufferBytesThisCycle = 0;
+      }
 
-      final colorTexture = _colorRing[_colorRingCursor];
-      _colorRingCursor = (_colorRingCursor + 1) % _colorRing.length;
+      final activeMotionTexture = _motionTable.isActive
+          ? _motionTexture
+          : _identityMotionTexture;
+      final isOverdraw = tuning.debugOverlay == .overdraw;
+      final inkBlendEquation = isOverdraw
+          ? _additiveOverdraw
+          : _premultipliedSourceOver;
 
       final cmd = gpu.gpuContext.createCommandBuffer();
       final bgA = backgroundColor.a;
@@ -1034,17 +1289,10 @@ final class SlugEngineBackend {
             bgA,
           ),
         ),
-        depthStencilAttachment: gpu.DepthStencilAttachment(
-          texture: _depthStencilTexture!,
-          depthLoadAction: gpu.LoadAction.clear,
-          depthStoreAction: gpu.StoreAction.dontCare,
-          depthClearValue: 1.0,
-          stencilLoadAction: gpu.LoadAction.clear,
-          stencilStoreAction: gpu.StoreAction.dontCare,
-          stencilClearValue: 0,
-        ),
+        depthStencilAttachment: depthStencilAttachment,
       );
 
+      final hasDepthStencil = depthStencilAttachment != null;
       var drawCallCount = 0;
       var totalGlyphCount = 0;
       var totalTriangleCount = 0;
@@ -1052,19 +1300,24 @@ final class SlugEngineBackend {
       SlugTimelineSpans.traceSync(SlugTimelineSpans.encodePass, () {
         final pass = cmd.createRenderPass(renderTarget);
         pass.setViewport(gpu.Viewport(x: 0, y: 0, width: physW, height: physH));
-        pass.setDepthWriteEnable(false);
-        pass.setDepthCompareOperation(gpu.CompareFunction.always);
+        if (hasDepthStencil) {
+          pass.setDepthWriteEnable(false);
+          pass.setDepthCompareOperation(gpu.CompareFunction.always);
+        }
         pass.setCullMode(gpu.CullMode.none);
         pass.setPrimitiveType(gpu.PrimitiveType.triangle);
 
         for (var i = 0; i < plan.subPasses.length; i++) {
           final sp = plan.subPasses[i];
           final gpuMesh = subPassMeshes[i];
+          final decorMesh = subPassDecors[i];
+          final motionSlice = subPassMotions[i];
           final hasSheet = sp.sheetColor != null && sp.sheetColor!.a > 0.001;
+          final hasDecor = decorMesh != null && decorMesh.indices.isNotEmpty;
           final hasMesh =
               gpuMesh != null &&
               (gpuMesh.hasVectorGeometry || gpuMesh.hasSpriteGeometry);
-          if (!hasSheet && !hasMesh) continue;
+          if (!hasSheet && !hasDecor && !hasMesh) continue;
 
           SlugUniformPacking.packVertUniforms(
             data: _vertScratch,
@@ -1075,8 +1328,10 @@ final class SlugEngineBackend {
             deformer: sp.deformer,
             sheetRect: sp.sheetRect,
             cylinderFold: sp.cylinderFold,
+            motionBaseCluster: motionSlice.baseCluster,
+            motionClusterCount: motionSlice.clusterCount,
           );
-          final vertUniformView = _hostBuffer.emplace(_vertScratch);
+          final vertUniformView = _emplaceHost(_vertScratch);
 
           if (hasSheet) {
             SlugUniformPacking.packSheetFragUniforms(
@@ -1092,9 +1347,11 @@ final class SlugEngineBackend {
               curlActive: sp.curlActive,
               layerMode: sp.layerMode,
             );
-            final sheetFragView = _hostBuffer.emplace(_sheetFragScratch);
+            final sheetFragView = _emplaceHost(_sheetFragScratch);
 
-            _applyStencil(pass, sp.sheetStencil);
+            if (hasDepthStencil) {
+              _applyStencil(pass, sp.sheetStencil);
+            }
             pass.clearBindings();
             pass.bindPipeline(_sheetPipeline);
             if (sp.sheetOpaque) {
@@ -1133,8 +1390,50 @@ final class SlugEngineBackend {
             totalTriangleCount += idxCount ~/ 3;
           }
 
+          if (hasDecor) {
+            SlugUniformPacking.packDecorFragUniforms(
+              data: _decorFragScratch,
+              offsets: _decorFragOffsets,
+              deformer: sp.deformer,
+              tuning: tuning,
+              curlShadow: sp.curlShadow,
+              curlActive: sp.curlActive,
+              layerMode: sp.layerMode,
+            );
+            final decorFragView = _emplaceHost(_decorFragScratch);
+            final decorVertView = _emplaceHost(
+              decorMesh.vertices.buffer.asByteData(
+                decorMesh.vertices.offsetInBytes,
+                decorMesh.vertices.lengthInBytes,
+              ),
+            );
+            final decorIdxView = _emplaceHost(
+              decorMesh.indices.buffer.asByteData(
+                decorMesh.indices.offsetInBytes,
+                decorMesh.indices.lengthInBytes,
+              ),
+            );
+
+            if (hasDepthStencil) {
+              _applyStencil(pass, sp.inkStencil);
+            }
+            pass.clearBindings();
+            pass.bindPipeline(_decorPipeline);
+            pass.setColorBlendEnable(true);
+            pass.setColorBlendEquation(inkBlendEquation);
+            pass.bindVertexBuffer(decorVertView);
+            pass.bindIndexBuffer(decorIdxView, gpu.IndexType.int32);
+            pass.bindUniform(_decorVertUniformSlot, vertUniformView);
+            pass.bindUniform(_decorFragUniformSlot, decorFragView);
+            pass.drawIndexed(decorMesh.indices.length);
+            drawCallCount++;
+            totalTriangleCount += decorMesh.triangleCount;
+          }
+
           if (hasMesh) {
-            _applyStencil(pass, sp.inkStencil);
+            if (hasDepthStencil) {
+              _applyStencil(pass, sp.inkStencil);
+            }
             totalGlyphCount += gpuMesh.glyphCount;
 
             if (gpuMesh.hasVectorGeometry) {
@@ -1147,13 +1446,18 @@ final class SlugEngineBackend {
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
               );
-              final fragUniformView = _hostBuffer.emplace(_slugFragScratch);
+              final fragUniformView = _emplaceHost(_slugFragScratch);
 
               pass.clearBindings();
               pass.bindPipeline(_slugPipeline);
               pass.setColorBlendEnable(true);
-              pass.setColorBlendEquation(_premultipliedSourceOver);
+              pass.setColorBlendEquation(inkBlendEquation);
               pass.bindSet(_slugTextureBindingSet);
+              pass.bindTexture(
+                _slugMotionTexSlot,
+                activeMotionTexture,
+                sampler: _nearestSampler,
+              );
               pass.bindVertexBuffer(
                 gpu.BufferView(
                   gpuMesh.vectorVerts!,
@@ -1181,17 +1485,23 @@ final class SlugEngineBackend {
                 data: _spriteFragScratch,
                 offsets: _spriteFragOffsets,
                 deformer: sp.deformer,
+                tuning: tuning,
                 curlShadow: sp.curlShadow,
                 curlActive: sp.curlActive,
                 layerMode: sp.layerMode,
               );
-              final spriteUniformView = _hostBuffer.emplace(_spriteFragScratch);
+              final spriteUniformView = _emplaceHost(_spriteFragScratch);
 
               pass.clearBindings();
               pass.bindPipeline(_spritePipeline);
               pass.setColorBlendEnable(true);
-              pass.setColorBlendEquation(_premultipliedSourceOver);
+              pass.setColorBlendEquation(inkBlendEquation);
               pass.bindSet(_spriteTextureBindingSet);
+              pass.bindTexture(
+                _spriteMotionTexSlot,
+                activeMotionTexture,
+                sampler: _nearestSampler,
+              );
               pass.bindVertexBuffer(
                 gpu.BufferView(
                   gpuMesh.spriteVerts!,
@@ -1256,8 +1566,48 @@ final class SlugEngineBackend {
         );
       }
 
-      return colorTexture.asImage();
+      final image = colorTexture.asImage();
+      if (isolateOutput) {
+        _activeRetainedSnapshotCount++;
+      }
+      return image;
     });
+  }
+
+  /// Disposes an isolated retained snapshot and decrements tracking count.
+  void releaseRetainedImage(ui.Image image) {
+    image.dispose();
+    if (_activeRetainedSnapshotCount > 0) {
+      _activeRetainedSnapshotCount--;
+    }
+  }
+
+  /// Records a zero-GPU-draw retained cache telemetry sample.
+  void recordRetainedCacheHit({
+    required int framebufferWidth,
+    required int framebufferHeight,
+    required double cpuEncodeMs,
+    SlugTelemetryController? telemetry,
+  }) {
+    final currentFrame = _frameIndex++;
+    if (telemetry != null && telemetry.isCapturing) {
+      telemetry.recordSample(
+        SlugFrameSample(
+          frameIndex: currentFrame,
+          timestamp: _clock.elapsed,
+          cpuEncodeMs: cpuEncodeMs,
+          gpuTimeMs: 0.0,
+          meshBuildMs: 0.0,
+          glyphCount: 0,
+          triangleCount: 0,
+          drawCallCount: 0,
+          framebufferWidth: framebufferWidth,
+          framebufferHeight: framebufferHeight,
+          renderPath: .retainedCache,
+          backend: .flutterGpuImpeller,
+        ),
+      );
+    }
   }
 
   void _applyStencil(gpu.RenderPass pass, SlugStencilState st) {
@@ -1537,6 +1887,63 @@ final class SlugEngineBackend {
     }
   }
 
+  void _syncMotionTexture() {
+    if (!_motionTable.isActive) {
+      return;
+    }
+    final data = _motionTable.data;
+    final neededHeight = _motionTable.capacityHeight;
+    final activeRows = _motionTable.activeHeight;
+
+    if (_motionTexture.height < neededHeight) {
+      _motionTexture = _createTextureWithBytes(
+        width: _motionTable.width,
+        height: neededHeight,
+        format: gpu.PixelFormat.r32g32b32a32Float,
+        bytes: data.buffer.asByteData(data.offsetInBytes, data.lengthInBytes),
+      );
+      return;
+    }
+
+    final rowBytes = _motionTable.width * 16;
+    final sliceBytes = data.buffer.asByteData(
+      data.offsetInBytes,
+      activeRows * rowBytes,
+    );
+    if (_motionTexture.storageMode == gpu.StorageMode.devicePrivate) {
+      final stage = gpu.gpuContext.createDeviceBufferWithCopy(sliceBytes);
+      final cmd = gpu.gpuContext.createCommandBuffer();
+      cmd.copyBufferToTexture(
+        gpu.BufferView(stage, offsetInBytes: 0, lengthInBytes: stage.sizeInBytes),
+        gpu.TextureRegion(
+          _motionTexture,
+          x: 0,
+          y: 0,
+          width: _motionTable.width,
+          height: activeRows,
+        ),
+      );
+      cmd.submit();
+    } else {
+      _motionTexture.overwrite(
+        data.buffer.asByteData(
+          data.offsetInBytes,
+          _motionTexture.height * rowBytes,
+        ),
+      );
+    }
+  }
+
+  void _ensureDepthStencil(int physW, int physH) {
+    final existing = _depthStencilTexture;
+    if (existing != null &&
+        existing.width == physW &&
+        existing.height == physH) {
+      return;
+    }
+    _depthStencilTexture = _createDepthStencilTexture(physW, physH);
+  }
+
   gpu.Texture _createDepthStencilTexture(int physW, int physH) {
     try {
       return gpu.gpuContext.createTexture(
@@ -1561,9 +1968,9 @@ final class SlugEngineBackend {
 
   void _ensureRenderTargets(int physW, int physH, int ringSlots) {
     if (_colorRing.length == ringSlots &&
-        _depthStencilTexture != null &&
         _fbWidth == physW &&
         _fbHeight == physH) {
+      _ensureDepthStencil(physW, physH);
       return;
     }
 
@@ -1583,8 +1990,44 @@ final class SlugEngineBackend {
     );
     _depthStencilTexture = _createDepthStencilTexture(physW, physH);
     _colorRingCursor = 0;
+    _colorRingUsesThisFrame = 0;
     _fbWidth = physW;
     _fbHeight = physH;
+  }
+
+  gpu.BufferView _emplaceHost(ByteData bytes) {
+    final aligned = ((bytes.lengthInBytes + 255) ~/ 256) * 256;
+    if (_hostBufferBytesThisCycle + aligned >= _hostBufferSafeCycleBytes) {
+      _hostBuffer.reset();
+      _hostBufferBytesThisCycle = 0;
+    }
+    _hostBufferBytesThisCycle += aligned;
+    return _hostBuffer.emplace(bytes);
+  }
+
+  static bool _isInFlutterFramePaint() {
+    try {
+      return SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks;
+    } on Object {
+      return false;
+    }
+  }
+
+  void _schedulePostFrameReset() {
+    if (_postFrameResetScheduled) {
+      return;
+    }
+    _postFrameResetScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _postFrameResetScheduled = false;
+      if (_disposed) return;
+      _colorRingUsesThisFrame = 0;
+      if (_hostBufferBytesThisCycle > 0) {
+        _hostBuffer.reset();
+        _hostBufferBytesThisCycle = 0;
+      }
+    });
   }
 
   /// Releases cached GPU buffers and render targets.

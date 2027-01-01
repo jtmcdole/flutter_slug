@@ -6,6 +6,7 @@ import 'package:slug_font/slug_font.dart';
 
 import 'deformer.dart';
 import 'slug_paint_table.dart';
+import 'slug_render_plan.dart';
 import 'slug_sprite_atlas.dart';
 
 /// Packed CPU vertex and index buffers for one laid-out Slug text block.
@@ -40,17 +41,23 @@ final class SlugBuiltMesh {
     spriteAtlasHeightSnapshot: 1,
   );
 
-  /// Number of `float32` scalars per Slug vector vertex (`112` bytes).
-  static const int vectorFloatsPerVertex = 28;
+  /// Number of `float32` scalars per Slug vector vertex (`144` bytes).
+  static const int vectorFloatsPerVertex = 36;
 
-  /// Byte stride per Slug vector vertex (`112` bytes).
+  /// Byte stride per Slug vector vertex (`144` bytes).
   static const int vectorBytesPerVertex = vectorFloatsPerVertex * 4;
 
-  /// Number of `float32` scalars per sprite vertex (`32` bytes).
-  static const int spriteFloatsPerVertex = 8;
+  /// Number of `float32` scalars per sprite vertex (`64` bytes).
+  static const int spriteFloatsPerVertex = 16;
 
-  /// Byte stride per sprite vertex (`32` bytes).
+  /// Byte stride per sprite vertex (`64` bytes).
   static const int spriteBytesPerVertex = spriteFloatsPerVertex * 4;
+
+  /// Number of `float32` scalars per decoration quad vertex (`24` bytes).
+  static const int decorFloatsPerVertex = 6;
+
+  /// Byte stride per decoration quad vertex (`24` bytes).
+  static const int decorBytesPerVertex = decorFloatsPerVertex * 4;
 
   /// Subdivision level of detail used to construct this mesh.
   final SlugMeshLod lod;
@@ -123,7 +130,7 @@ final class _Float32ListBuilder {
     _buf = next;
   }
 
-  void add28(
+  void add36(
     double v0,
     double v1,
     double v2,
@@ -152,8 +159,16 @@ final class _Float32ListBuilder {
     double v25,
     double v26,
     double v27,
+    double v28,
+    double v29,
+    double v30,
+    double v31,
+    double v32,
+    double v33,
+    double v34,
+    double v35,
   ) {
-    _ensure(28);
+    _ensure(36);
     final i = _len;
     _buf[i + 0] = v0;
     _buf[i + 1] = v1;
@@ -183,10 +198,18 @@ final class _Float32ListBuilder {
     _buf[i + 25] = v25;
     _buf[i + 26] = v26;
     _buf[i + 27] = v27;
-    _len = i + 28;
+    _buf[i + 28] = v28;
+    _buf[i + 29] = v29;
+    _buf[i + 30] = v30;
+    _buf[i + 31] = v31;
+    _buf[i + 32] = v32;
+    _buf[i + 33] = v33;
+    _buf[i + 34] = v34;
+    _buf[i + 35] = v35;
+    _len = i + 36;
   }
 
-  void add8(
+  void add16(
     double v0,
     double v1,
     double v2,
@@ -195,8 +218,16 @@ final class _Float32ListBuilder {
     double v5,
     double v6,
     double v7,
+    double v8,
+    double v9,
+    double v10,
+    double v11,
+    double v12,
+    double v13,
+    double v14,
+    double v15,
   ) {
-    _ensure(8);
+    _ensure(16);
     final i = _len;
     _buf[i + 0] = v0;
     _buf[i + 1] = v1;
@@ -206,7 +237,34 @@ final class _Float32ListBuilder {
     _buf[i + 5] = v5;
     _buf[i + 6] = v6;
     _buf[i + 7] = v7;
-    _len = i + 8;
+    _buf[i + 8] = v8;
+    _buf[i + 9] = v9;
+    _buf[i + 10] = v10;
+    _buf[i + 11] = v11;
+    _buf[i + 12] = v12;
+    _buf[i + 13] = v13;
+    _buf[i + 14] = v14;
+    _buf[i + 15] = v15;
+    _len = i + 16;
+  }
+
+  void add6(
+    double v0,
+    double v1,
+    double v2,
+    double v3,
+    double v4,
+    double v5,
+  ) {
+    _ensure(6);
+    final i = _len;
+    _buf[i + 0] = v0;
+    _buf[i + 1] = v1;
+    _buf[i + 2] = v2;
+    _buf[i + 3] = v3;
+    _buf[i + 4] = v4;
+    _buf[i + 5] = v5;
+    _len = i + 6;
   }
 
   Float32List toFloat32List() => Float32List.sublistView(_buf, 0, _len);
@@ -309,6 +367,61 @@ abstract final class SlugMeshBuilder {
     return (vertices, indices);
   }
 
+  /// Builds a batched, surface-deformable mesh for selection highlight slices
+  /// and caret bars (`decor_quad.vert`), dynamically subdividing rectangles on
+  /// curved/wave/cylinder deformers so highlights follow surface curvature.
+  static ({Float32List vertices, Uint32List indices, int triangleCount})
+  buildDecorationMesh({
+    required List<SlugDecorRect> decorations,
+    required SlugMeshLod lod,
+    double? mirrorAxisX,
+  }) {
+    if (decorations.isEmpty) {
+      return (
+        vertices: Float32List(0),
+        indices: Uint32List(0),
+        triangleCount: 0,
+      );
+    }
+
+    final verts = _Float32ListBuilder(decorations.length * 6 * 16);
+    final idx = _Uint32ListBuilder(decorations.length * 32);
+    final subdivide = lod != .lod0Quad1x1;
+    final mirrored = mirrorAxisX != null;
+    var baseVert = 0;
+
+    for (final decor in decorations) {
+      final r = decor.rect;
+      if (r.width <= 0.0 || r.height <= 0.0) continue;
+      final cols = subdivide ? (r.width / 10.0).ceil().clamp(2, 48) : 1;
+      final rows = subdivide ? (r.height / 10.0).ceil().clamp(2, 16) : 1;
+      final invCols = 1.0 / cols;
+      final invRows = 1.0 / rows;
+      final colR = decor.color.r;
+      final colG = decor.color.g;
+      final colB = decor.color.b;
+      final colA = decor.color.a;
+
+      for (var row = 0; row <= rows; row++) {
+        final y = r.top + r.height * (row * invRows);
+        for (var col = 0; col <= cols; col++) {
+          final rawX = r.left + r.width * (col * invCols);
+          final x = mirrored ? (mirrorAxisX - rawX) : rawX;
+          verts.add6(x, y, colR, colG, colB, colA);
+        }
+      }
+      idx.addGrid(baseVert, cols, rows);
+      baseVert += (cols + 1) * (rows + 1);
+    }
+
+    final indices = idx.toUint32List();
+    return (
+      vertices: verts.toFloat32List(),
+      indices: indices,
+      triangleCount: indices.length ~/ 3,
+    );
+  }
+
   /// Convenience entrypoint building `LOD0` (`1x1` quad) GPU buffers.
   static SlugBuiltMesh buildLod0({
     required SlugParagraphLayout layout,
@@ -399,6 +512,9 @@ abstract final class SlugMeshBuilder {
       double topY,
       double rightX,
       double bottomY,
+      double clusterIndex,
+      double pivotX,
+      double pivotY,
     })>[];
 
     var visibleLayoutGlyphs = 0;
@@ -407,6 +523,9 @@ abstract final class SlugMeshBuilder {
       required SlugGlyphEntry entry,
       required double originX,
       required double originY,
+      required double clusterIndex,
+      required double pivotX,
+      required double pivotY,
       required SlugAffine2D clipTransform,
       required double r,
       required double g,
@@ -438,6 +557,8 @@ abstract final class SlugMeshBuilder {
       final bOrigX = entry.bandOriginX.toDouble();
       final bOrigY = entry.bandOriginY.toDouble();
       final bCount = entry.bandCount.toDouble();
+      final colsF = cols.toDouble();
+      final rowsF = rows.toDouble();
 
       // Emit (rows + 1) x (cols + 1) shared grid vertices.
       // CRITICAL Dilation Seam Rule:
@@ -447,6 +568,7 @@ abstract final class SlugMeshBuilder {
         final tv = row * invRows;
         final emY = maxY + spanY * tv;
         final dilateY = row == 0 ? 1.0 : (row == rows ? -1.0 : 0.0);
+        final rowF = row.toDouble();
 
         for (var col = 0; col <= cols; col++) {
           final tu = col * invCols;
@@ -458,7 +580,7 @@ abstract final class SlugMeshBuilder {
           final localX = mirrored ? (mirrorAxisX - rawLocalX) : rawLocalX;
           final localY = originY - emojiY * fontSize;
 
-          vecVerts.add28(
+          vecVerts.add36(
             localX,
             localY,
             emX,
@@ -487,6 +609,14 @@ abstract final class SlugMeshBuilder {
             descOffset,
             extendMode,
             signedInvFontSize,
+            clusterIndex,
+            pivotX,
+            pivotY,
+            0.0,
+            col.toDouble(),
+            rowF,
+            colsF,
+            rowsF,
           );
         }
       }
@@ -514,9 +644,23 @@ abstract final class SlugMeshBuilder {
       return extracted;
     }
 
+    final clusters = layout.clusters;
     for (final placed in layout.glyphs) {
       final originX = contentOffset.dx + placed.x + placed.xOffset;
       final originY = contentOffset.dy + placed.baselineY - placed.yOffset;
+      final cIdx = placed.clusterIndex;
+      final double rawPivotX;
+      final double pivotY;
+      if (cIdx >= 0 && cIdx < clusters.length) {
+        final cluster = clusters[cIdx];
+        rawPivotX = contentOffset.dx + 0.5 * (cluster.minX + cluster.maxX);
+        pivotY = contentOffset.dy + 0.5 * (cluster.minY + cluster.maxY);
+      } else {
+        rawPivotX = originX + 0.5 * placed.xAdvance;
+        pivotY = originY - 0.35 * fontSize;
+      }
+      final pivotX = mirrored ? (mirrorAxisX - rawPivotX) : rawPivotX;
+      final cIdxF = cIdx.toDouble();
       final colorGlyph = resolveColorGlyph(placed);
 
       switch (colorGlyph) {
@@ -528,6 +672,9 @@ abstract final class SlugMeshBuilder {
             entry: entry,
             originX: originX,
             originY: originY,
+            clusterIndex: cIdxF,
+            pivotX: pivotX,
+            pivotY: pivotY,
             clipTransform: .identity,
             r: inkR,
             g: inkG,
@@ -565,6 +712,9 @@ abstract final class SlugMeshBuilder {
               entry: entry,
               originX: originX,
               originY: originY,
+              clusterIndex: cIdxF,
+              pivotX: pivotX,
+              pivotY: pivotY,
               clipTransform: .identity,
               r: r,
               g: g,
@@ -617,6 +767,9 @@ abstract final class SlugMeshBuilder {
                     entry: entry,
                     originX: originX,
                     originY: originY,
+                    clusterIndex: cIdxF,
+                    pivotX: pivotX,
+                    pivotY: pivotY,
                     clipTransform: clipTransform,
                     r: r,
                     g: g,
@@ -638,6 +791,9 @@ abstract final class SlugMeshBuilder {
                     entry: entry,
                     originX: originX,
                     originY: originY,
+                    clusterIndex: cIdxF,
+                    pivotX: pivotX,
+                    pivotY: pivotY,
                     clipTransform: lin.clipTransform,
                     r: 1.0,
                     g: 1.0,
@@ -659,6 +815,9 @@ abstract final class SlugMeshBuilder {
                     entry: entry,
                     originX: originX,
                     originY: originY,
+                    clusterIndex: cIdxF,
+                    pivotX: pivotX,
+                    pivotY: pivotY,
                     clipTransform: rad.clipTransform,
                     r: 1.0,
                     g: 1.0,
@@ -680,6 +839,9 @@ abstract final class SlugMeshBuilder {
                     entry: entry,
                     originX: originX,
                     originY: originY,
+                    clusterIndex: cIdxF,
+                    pivotX: pivotX,
+                    pivotY: pivotY,
                     clipTransform: swp.clipTransform,
                     r: 1.0,
                     g: 1.0,
@@ -713,6 +875,9 @@ abstract final class SlugMeshBuilder {
               topY: originY - region.emMaxY * fontSize,
               rightX: originX + region.emMaxX * fontSize,
               bottomY: originY - region.emMinY * fontSize,
+              clusterIndex: cIdxF,
+              pivotX: pivotX,
+              pivotY: pivotY,
             ));
           }
 
@@ -740,6 +905,9 @@ abstract final class SlugMeshBuilder {
             topY: topY,
             rightX: leftX + emWidth * fontSize,
             bottomY: topY + emHeight * fontSize,
+            clusterIndex: cIdxF,
+            pivotX: pivotX,
+            pivotY: pivotY,
           ));
       }
     }
@@ -758,6 +926,8 @@ abstract final class SlugMeshBuilder {
       pendingSprites.length * indicesPerQuad,
     );
     var spriteBaseVert = 0;
+    final colsF = cols.toDouble();
+    final rowsF = rows.toDouble();
 
     for (final s in pendingSprites) {
       final u0 = s.region.x * invAtlasW;
@@ -769,12 +939,30 @@ abstract final class SlugMeshBuilder {
         final ty = row * invRows;
         final localY = s.topY + (s.bottomY - s.topY) * ty;
         final tv = v0 + (v1 - v0) * ty;
+        final rowF = row.toDouble();
         for (var col = 0; col <= cols; col++) {
           final tx = col * invCols;
           final rawLocalX = s.leftX + (s.rightX - s.leftX) * tx;
           final localX = mirrored ? (mirrorAxisX - rawLocalX) : rawLocalX;
           final tu = u0 + (u1 - u0) * tx;
-          spriteVerts.add8(localX, localY, tu, tv, 1.0, 1.0, 1.0, 1.0);
+          spriteVerts.add16(
+            localX,
+            localY,
+            tu,
+            tv,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            s.clusterIndex,
+            s.pivotX,
+            s.pivotY,
+            mirrorSignX,
+            col.toDouble(),
+            rowF,
+            colsF,
+            rowsF,
+          );
         }
       }
 

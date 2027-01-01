@@ -22,5 +22,13 @@
   "SheetSurfaceFragment": {
     "type": "fragment",
     "file": "shaders/sheet_surface.frag"
+  },
+  "DecorQuadVertex": {
+    "type": "vertex",
+    "file": "shaders/decor_quad.vert"
+  },
+  "DecorQuadFragment": {
+    "type": "fragment",
+    "file": "shaders/decor_quad.frag"
   }
 }

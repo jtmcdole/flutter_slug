@@ -1,6 +1,6 @@
 // Shared surface deformation and analytic screen-space Jacobian math for
 // flutter_slug vertex shaders (slug_text.vert, emoji_sprite.vert,
-// sheet_surface.vert).
+// sheet_surface.vert, decor_quad.vert).
 //
 // Deformer kind dispatch (u_vert.u_deformerHeader.x):
 //   0.0 = SlugFlatDeformer          (LOD0 1x1 quad)
@@ -14,10 +14,11 @@ const float PI = 3.14159265358979323846;
 uniform VertUniforms {
   mat4 u_planarTransform; // bytes   0..63: 4x4 projective transform (kind == 1)
   vec4 u_viewportAndFb;   // bytes  64..79: (logicalW, logicalH, physW, physH)
-  vec4 u_deformerHeader;  // bytes  80..95: (kind, auxFlag, waveZMult, camDist)
+  vec4 u_deformerHeader;  // bytes  80..95: (kind, auxFlag, waveZMult, reserved)
   vec4 u_deformerParams;  // bytes  96..111: deformer-specific parameters
   vec4 u_deformerExtra;   // bytes 112..127: fold (originX, originY, dirX, dirY)
   vec4 u_sheetRect;       // bytes 128..143: (rectX, rectY, rectW, rectH)
+  vec4 u_motionHeader;    // bytes 144..159: (baseCluster, clusterCount, 0.0, camDist)
 } u_vert;
 
 struct SurfaceEval {
@@ -86,7 +87,7 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
   vec2 fbSize = max(u_vert.u_viewportAndFb.zw, vec2(1.0));
   vec2 dpr = fbSize / viewport;
   float kind = u_vert.u_deformerHeader.x;
-  float camDist = u_vert.u_deformerHeader.w;
+  float camDist = u_vert.u_motionHeader.w;
 
   SurfaceEval result;
   if (kind < 0.5) {

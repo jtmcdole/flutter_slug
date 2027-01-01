@@ -59,6 +59,12 @@ flutter:
     - path: shaders/sheet_surface.frag
       platforms:
         - web
+    - path: shaders/decor_quad.vert
+      platforms:
+        - web
+    - path: shaders/decor_quad.frag
+      platforms:
+        - web
     - path: assets/wasm/harfbuzz.wasm
       platforms:
         - web

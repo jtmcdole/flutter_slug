@@ -35,6 +35,12 @@ final class SlugLayer {
     this.versoMeshCacheKey,
     this.motion = const .none(),
     this.receiveDropShadow = true,
+    this.selection,
+    this.selectionColor = const ui.Color(0x553B82F6),
+    this.caretOffset,
+    this.caretAffinity = .downstream,
+    this.caretColor,
+    this.caretWidth = 2.0,
   }) : assert(
          sheetCornerRadius >= 0.0,
          'sheetCornerRadius must be non-negative.',
@@ -42,7 +48,8 @@ final class SlugLayer {
        assert(
          sheetBorderWidth >= 0.0,
          'sheetBorderWidth must be non-negative.',
-       );
+       ),
+       assert(caretWidth > 0.0, 'caretWidth must be positive.');
 
   /// Surface geometry deformer evaluated analytically in the vertex shader.
   final SlugDeformer deformer;
@@ -108,12 +115,31 @@ final class SlugLayer {
   /// Optional explicit mesh cache key for [versoLayout].
   final Object? versoMeshCacheKey;
 
-  /// Orthogonal per-cluster motion modifier (wired in Step 4).
+  /// Orthogonal per-cluster motion modifier composed before [deformer].
   final SlugGlyphMotionModifier motion;
 
   /// Whether this layer receives cast drop shadows from an overlying
   /// [SlugCylinderFoldDeformer]. Defaults to `true`.
   final bool receiveDropShadow;
+
+  /// Optional UTF-16 selection range rendered through `surface_math.glsl`
+  /// behind [layout] glyphs (supporting fractional ligature slices).
+  final ui.TextRange? selection;
+
+  /// Fill color used for [selection] highlight boxes.
+  final ui.Color selectionColor;
+
+  /// Optional UTF-16 caret offset rendered through `surface_math.glsl`.
+  final int? caretOffset;
+
+  /// Caret affinity at wrap or bidi boundaries.
+  final SlugTextAffinity caretAffinity;
+
+  /// Optional color for the rendered caret bar (defaults to [inkColor]).
+  final ui.Color? caretColor;
+
+  /// Width of the rendered caret bar in logical pixels (defaults to `2.0`).
+  final double caretWidth;
 
   /// Whether this layer has an opaque sheet that participates in front-to-back
   /// hardware stencil occlusion.

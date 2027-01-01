@@ -7,6 +7,20 @@ import 'glyph_motion.dart';
 import 'slug_layer.dart';
 import 'slug_uniforms.dart';
 
+/// A single deformed decoration rectangle (selection slice or caret bar)
+/// rendered through `surface_math.glsl` right behind a layer's glyphs.
+final class SlugDecorRect {
+  /// Creates a deformed decoration quad descriptor.
+  const SlugDecorRect({required this.rect, required this.color});
+
+  /// Logical-space rectangle in surface coordinates (with `contentOffset`
+  /// already applied).
+  final ui.Rect rect;
+
+  /// Unpremultiplied RGBA decoration color.
+  final ui.Color color;
+}
+
 /// Hardware stencil behavior for a single draw within a [SlugSubPassPlan].
 enum SlugStencilMode {
   /// Stencil test disabled / always pass with zero writes.
@@ -69,6 +83,7 @@ final class SlugSubPassPlan {
     required this.sheetBorderWidth,
     required this.sheetBorderColor,
     required this.sheetStencil,
+    required this.decorations,
     required this.inkLayout,
     required this.inkColor,
     required this.colorPaletteIndex,
@@ -120,6 +135,10 @@ final class SlugSubPassPlan {
   /// Stencil configuration for the sheet surface draw.
   final SlugStencilState sheetStencil;
 
+  /// Ordered selection highlight boxes and caret bar drawn through
+  /// `surface_math.glsl` right behind [inkLayout] glyphs.
+  final List<SlugDecorRect> decorations;
+
   /// Optional laid-out paragraph to render on this sub-pass.
   final SlugParagraphLayout? inkLayout;
 
@@ -141,7 +160,7 @@ final class SlugSubPassPlan {
   /// Per-cluster motion modifier.
   final SlugGlyphMotionModifier motion;
 
-  /// Stencil configuration for Slug vector and emoji sprite draws.
+  /// Stencil configuration for Slug vector, decoration, and emoji sprite draws.
   final SlugStencilState inkStencil;
 }
 
@@ -184,6 +203,9 @@ final class SlugRenderPlan {
             SlugUniformPacking.resolveCylinderFold(cyl, rects[i]),
           _ => null,
         },
+    ];
+    final frontDecors = <List<SlugDecorRect>>[
+      for (final layer in layers) _buildDecorations(layer),
     ];
 
     final opaquePasses = <SlugSubPassPlan>[];
@@ -271,6 +293,7 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: sheetSt,
+              decorations: const [],
               inkLayout: flapLayout,
               inkColor: flapInkColor,
               colorPaletteIndex: layer.colorPaletteIndex,
@@ -308,6 +331,7 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: sheetSt,
+              decorations: frontDecors[i],
               inkLayout: layer.layout,
               inkColor: layer.inkColor,
               colorPaletteIndex: layer.colorPaletteIndex,
@@ -318,7 +342,7 @@ final class SlugRenderPlan {
               inkStencil: inkSt,
             ),
           );
-        } else if (layer.layout != null) {
+        } else if (layer.layout != null || frontDecors[i].isNotEmpty) {
           // Opaque backSheetColor only (no opaque front sheet): still draw
           // front ink occluded by the overturned flap.
           final inkSt = occludingMask == 0
@@ -344,6 +368,7 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: inkSt,
+              decorations: frontDecors[i],
               inkLayout: layer.layout,
               inkColor: layer.inkColor,
               colorPaletteIndex: layer.colorPaletteIndex,
@@ -383,6 +408,7 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: sheetSt,
+            decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,
             colorPaletteIndex: layer.colorPaletteIndex,
@@ -436,6 +462,7 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: st,
+            decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,
             colorPaletteIndex: layer.colorPaletteIndex,
@@ -489,6 +516,7 @@ final class SlugRenderPlan {
               sheetBorderWidth: layer.sheetBorderWidth,
               sheetBorderColor: layer.sheetBorderColor,
               sheetStencil: st,
+              decorations: const [],
               inkLayout: flapLayout,
               inkColor: flapInkColor,
               colorPaletteIndex: layer.colorPaletteIndex,
@@ -516,6 +544,7 @@ final class SlugRenderPlan {
             sheetBorderWidth: layer.sheetBorderWidth,
             sheetBorderColor: layer.sheetBorderColor,
             sheetStencil: st,
+            decorations: frontDecors[i],
             inkLayout: layer.layout,
             inkColor: layer.inkColor,
             colorPaletteIndex: layer.colorPaletteIndex,
@@ -534,6 +563,66 @@ final class SlugRenderPlan {
       subPasses: allPasses,
       usesStencil: occludingMask != 0,
     );
+  }
+
+  static List<SlugDecorRect> _buildDecorations(SlugLayer layer) {
+    final layout = layer.layout;
+    if (layout == null) {
+      return const [];
+    }
+    final sel = layer.selection;
+    final hasSel = sel != null && sel.isValid && !sel.isCollapsed;
+    final hasCaret = layer.caretOffset != null;
+    if (!hasSel && !hasCaret) {
+      return const [];
+    }
+
+    final dx = layer.contentOffset.dx;
+    final dy = layer.contentOffset.dy;
+    final out = <SlugDecorRect>[];
+
+    if (hasSel && layer.selectionColor.a > 0.001) {
+      final boxes = layout.selectionBoxesForRange(sel.start, sel.end);
+      for (final box in boxes) {
+        if (box.right > box.left && box.bottom > box.top) {
+          out.add(
+            SlugDecorRect(
+              rect: ui.Rect.fromLTRB(
+                dx + box.left,
+                dy + box.top,
+                dx + box.right,
+                dy + box.bottom,
+              ),
+              color: layer.selectionColor,
+            ),
+          );
+        }
+      }
+    }
+
+    if (hasCaret) {
+      final caret = layout.caretForOffset(
+        layer.caretOffset!,
+        affinity: layer.caretAffinity,
+      );
+      final caretCol = layer.caretColor ?? layer.inkColor;
+      if (caretCol.a > 0.001 && caret.bottomY > caret.topY) {
+        final halfW = layer.caretWidth * 0.5;
+        out.add(
+          SlugDecorRect(
+            rect: ui.Rect.fromLTRB(
+              dx + caret.x - halfW,
+              dy + caret.topY,
+              dx + caret.x + halfW,
+              dy + caret.bottomY,
+            ),
+            color: caretCol,
+          ),
+        );
+      }
+    }
+
+    return out;
   }
 
   static (

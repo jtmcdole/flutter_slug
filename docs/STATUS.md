@@ -9,8 +9,8 @@ Last updated: 2026-12-31
 | Step 0 | Monorepo bootstrap, spec docs, typed APIs/stubs (multi-face keys, `SlugFontChain`, incremental `SlugAtlasDelta`, color emoji & ligature hit-test contracts), test fonts, golden harness, CI | Complete |
 | Step 1 | `slug_font`: HarfBuzz FFI/Wasm shaping, `SlugFontChain` fallback, `COLRv0`/`COLRv1`/`sbix`/`CBDT` color emoji decoding, incremental `SlugAtlasAccumulator` (`SlugAtlasDelta`), ligature-aware `SlugTextLayout` hit-testing, `SlugCpuEvaluator` | Complete |
 | Step 2 | `flutter_slug`: Native `flutter_gpu` + WebGL2 `OffscreenCanvas` pipeline, incremental `uploadAtlasDelta`, `COLRv0`/`COLRv1` + PNG emoji rendering, flat/planar3D text and emoji goldens | Complete |
-| Step 3 | Geometric deformers (`cylinderFold`, `curvedPanel`, `wave`), `LOD1` subdivided glyph meshes (`4x1` / `4x2`), and front-to-back stencil passes | Ready for Check-In #3 |
-| Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Pending |
+| Step 3 | Geometric deformers (`cylinderFold`, `curvedPanel`, `wave`), `LOD1` subdivided glyph meshes (`4x1` / `4x2`), and front-to-back stencil passes | Complete |
+| Step 4 | `SlugGlyphMotionModifier`, `autoRetained` cache promotion, ligature-aware selection/caret UX in `SlugText`, debug overlays | Ready for Check-In #4 |
 | Step 5 | `apps/gallery_bench`, Perfetto benchmark gates, soak tests, release hardening | Pending |
 
 ## Step 1 Deliverables Checklist
@@ -39,41 +39,51 @@ Last updated: 2026-12-31
 ## Step 3 Deliverables Checklist
 
 - [x] **Closed-form deformers & analytic screen-space Jacobians (`shaders/surface_math.glsl` + `slug_uniforms.dart`):**
-  - `SlugCylinderFoldDeformer` (`kind == 2.0`, presets `.cylinderFold`, `.pageTurn`, `.stickerPeel`, `.scrollUnroll`): explicit `foldOrigin` or progress-swept fold axis along unit `dir` derived from `angleRadians` / `reverseDirection`; piecewise `C1` planar (`s <= 0`), cylindrical roll (`0 < s < pi*R`), and reflected overturned flap (`s >= pi*R`) with exact closed-form partial derivatives and perspective quotient-rule Jacobian (`0.75px` outward dilation stays exact up to the grazing horizon `theta = pi/2`)
-  - `SlugCurvedSurfaceDeformer` (`kind == 3.0`, `.curvedPanel`): concave/convex cylindrical and toroidal dome wrapping across `arcRadians` and `verticalCurvature` with `depthOffset`, perspective foreshortening, exact orthogonal normals, and closed-form `dPixDx`/`dPixDy`
-  - `SlugWaveRibbonDeformer` (`kind == 4.0`, `.wave`): directional sinusoidal wave displacement (`amplitude`, `wavelength`, `phase`, `angleRadians`) with analytic slope `k*A*cos(k*u + phase)`, exact orthogonal wave normal `normalize(-gz*wDir, 1)`, and closed-form `dPixDx`/`dPixDy`
-  - Added `sheet_surface.vert` and `sheet_surface.frag` (rounded-corner SDF, border stroke, cylindrical crease AO, flap/cast drop shadow, and directional normal lighting), added to `flutter_slug.shaderbundle.json`, `pubspec.yaml` (`platforms: [web]`), and synced byte-for-byte into `slug_web_shader_fallback.dart` while preserving all Four Hardware Shader & GPU Invariants
-- [x] **`LOD1` subdivided mesh builders (`slug_mesh_builder.dart`):**
-  - Dispatches on `deformer.meshLod` for both vector quads (including affine-transformed `COLRv1` layers and horizontally mirrored verso layouts) and sprite quads: `lod0Quad1x1` (`4` verts / `2` tris), `lod1Strip4x1` (`10` verts / `8` tris), and `lod1Grid4x2` (`15` verts / `16` tris)
-  - Enforces the interior dilation seam rule (`a_dilateDir.x == 0.0` at interior columns `1..columns-1`, `a_dilateDir.y == 0.0` at interior row `1` of `4x2`) with shared interior vertex indices so affine `v_emCoord` slopes remain continuous across every cell seam
-- [x] **Front-to-back hardware stencil passes & multi-layer compositing (`SlugLayer`, `SlugRenderPlan`, `SlugEngine.renderLayers`):**
-  - Single resized hardware `DepthStencilAttachment` (`StorageMode.deviceTransient` with safe `defaultDepthStencilFormat` fallback) on `flutter_gpu` (`slug_engine_io.dart`) and WebGL2 `OffscreenCanvas` (`stencil: true`, resetting `gl.stencilMask(0xFF)` before every `gl.clear`) on Web (`slug_engine_web.dart`)
-  - Disjoint-bit front-to-back stencil culling around the cylinder horizon `s = 0.5 * pi * R`: overturned flap stamps `0x01`, curling front face tests `(stencil & 0x01) == 0` and stamps `0x02`, revealed flat background tests `(stencil & 0x03) == 0` and stamps `0x04` while receiving cast drop shadows; single-sided `.stickerPeel` (`doubleSided: false`) stamps the matte backing sheet while culling back-facing overturned ink
-  - Documented `SlugLayer`, `SlugEngine.renderLayers`, and stencil buffer telemetry accessors in `docs/spec/01_public_api.md`
-- [x] **Step 3 cross-GPU goldens & LOD/stencil verification tests (`step3_deformers_goldens_test.dart`, `step3_stencil_and_lod_test.dart`):**
-  - `step3_cylinder_page_turn.png` (`EBGaramond` + `ffi`/`ffl` ligatures + `COLRv1` `🔥` curling via `.pageTurn(progress: 0.42, radius: 44, tiltDegrees: 12)` with verso flap over revealed flat background page)
-  - `step3_sticker_peel_emojis.png` (diagonal `.stickerPeel(progress: 0.38, radius: 28, peelAngleDegrees: 35)` badge with bold `FiraCode` ligatures and `COLRv0`/`COLRv1` `🚀`/`🎫` peeling off a revealed dark card with blank adhesive underside)
-  - `step3_curved_xr_panel.png` (concave XR HUD `.curvedPanel(radius: 340, arcRadians: 1.05, verticalCurvature: 0.18)` with monospace telemetry, ligatures, and `COLRv1` emojis)
-  - `step3_wave_ribbon.png` (traveling `.wave(amplitude: 16, wavelength: 220, phase: 0.8, angleRadians: 0.15)` banner exercising `LOD1 4x2` grid subdivision and wave lighting normals)
-  - Automated checks for `LOD0`/`LOD1` triangle counts in `SlugTelemetryController`, interior seam continuity + affine slope invariance, pixel-level hardware stencil occlusion, and zero-leak stencil buffer resizing across 6 framebuffer dimensions/DPRs
+  - `SlugCylinderFoldDeformer` (`kind == 2.0`, presets `.cylinderFold`, `.pageTurn`, `.stickerPeel`, `.scrollUnroll`), `SlugCurvedSurfaceDeformer` (`kind == 3.0`, `.curvedPanel`), and `SlugWaveRibbonDeformer` (`kind == 4.0`, `.wave`) with exact closed-form partial derivatives and perspective quotient-rule Jacobians
+  - `sheet_surface.vert` / `sheet_surface.frag` with rounded-corner SDF, border stroke, cylindrical crease AO, cast drop shadow, and directional lighting
+- [x] **`LOD1` subdivided mesh builders (`slug_mesh_builder.dart`):** `lod0Quad1x1`, `lod1Strip4x1`, and `lod1Grid4x2` obeying the interior dilation seam rule across vector, `COLRv1`, mirrored verso, and sprite quads
+- [x] **Front-to-back hardware stencil passes & multi-layer compositing (`SlugLayer`, `SlugRenderPlan`, `SlugEngine.renderLayers`):** Single resized hardware `DepthStencilAttachment` on native and `stencil: true` on WebGL2 with disjoint-bit culling around the cylinder horizon `s = 0.5 * pi * R`
+- [x] **Step 3 cross-GPU goldens & LOD/stencil verification tests:** `step3_cylinder_page_turn.png`, `step3_sticker_peel_emojis.png`, `step3_curved_xr_panel.png`, and `step3_wave_ribbon.png`
 
-## Step 3 Performance & Golden Metrics (Impeller `flutter_gpu`, Windows x64)
+## Step 4 Deliverables Checklist
+
+- [x] **Orthogonal GPU per-cluster motion (`SlugGlyphMotionModifier` + `slug_motion_table.dart`):**
+  - Wired `SlugStaticGlyphMotion` (`.none()`), `SlugClusterTransformMotion` (`.clusters(...)`), and `SlugCascadeGlyphMotion` (`.cascade(...)`) across both `slug_text.vert` (monochrome, `COLRv0`, `COLRv1` solid & gradient) and `emoji_sprite.vert` (`sbix`/`CBDT` + composite sprites), composing orthogonally before all 5 `SlugDeformer` surfaces
+  - Stored `a_clusterMeta` `(clusterIndex, pivotX, pivotY, mirrorSignX)` and `a_gridCoord` `(col, row, cols, rows)` in cached GPU meshes and packed per-frame cluster transforms into a `1024`-wide `RGBA32F` `u_motionTex` (`1x1` identity placeholder when `.none()`, zero GPU uploads on `.none()` and zero `SlugBuiltMesh` rebuilds during 60–120 FPS motion animations)
+  - Rotated & scaled `a_emBasis` (`uLocal`, `vLocal`) by the exact cluster 2x2 scale-rotation matrix prior to `evalSurfaceWithJacobian` so `0.75px` outward Jacobian dilation remains exact under rotation/scaling while handling `scale == 0.0` / `opacity == 0.0` cleanly with zero `NaN`s and preserving unmoved `v_paintCoord` gradients and premultiplied alpha invariants
+- [x] **Ring-isolated retained surface caching (`SlugRenderPolicy` + `SlugText` + `SlugScene`):**
+  - Implemented `alwaysLiveVector`, `autoRetained`, and `aggressiveCache` in `SlugText` and the new multi-layer `SlugScene` widget using dedicated widget-owned `StorageMode.devicePrivate` textures (`isolateOutput: true` on `SlugEngine`) that never alias the shared 4-slot `_colorRing`
+  - Fixed multi-widget single-frame `HostBuffer` rotation (post-frame reset + safe block budget) and same-frame `_colorRing` overflow isolation so arbitrarily many sibling live `SlugText` widgets sharing one `SlugEngine` never corrupt each other's uniforms or pending render targets
+  - Tracked active retained handles via `SlugEngine.retainedSnapshotCount` / `releaseRetainedImage`, exposing `atlasEpoch` and `recordRetainedCacheHit`, with immediate disposal upon any `RenderSignature` mutation (including canvas zoom/scale changes) or widget `dispose()`
+- [x] **Ligature-aware selection, caret & deformer-aware hit-testing UX (`SlugText`, `SlugLayer`, `SlugSurfaceHitMapper`, `decor_quad.vert/.frag`):**
+  - Added typed `selection`, `selectionColor`, `caretOffset`, `caretAffinity`, `caretColor`, `caretWidth`, `onTapDown`, and `onPanUpdate` to `SlugText` (and deformed selection/caret rendering on `SlugLayer` / `SlugEngine.renderFrame`)
+  - Batched fractional ligature selection boxes and caret bars through `decor_quad.vert` + `decor_quad.frag` (`surface_math.glsl`, dynamically subdivided on `LOD1` curved/wave/cylinder surfaces) right behind glyph ink with exact stencil and horizon parity
+  - Implemented `SlugSurfaceHitMapper` (`projectToWidget` / `unprojectToLayout`) with exact O(1) identity (`flat`), closed-form 3x3 inverse homography (`planar3D`), and damped Newton-Raphson inversion (`curvedPanel`, `wave`, `cylinderFold`)
+- [x] **All four GPU diagnostic overlays (`SlugDebugOverlayMode`):**
+  - `.bandHeatmap`: counts actual horizontal + vertical band curve iterations executed before descending `maxCoord` early-exit `break` in `slug_text.frag` (navy -> blue -> cyan -> green -> yellow -> orange -> red) with crisp glyph contour highlights
+  - `.wireframe`: anti-aliased `fwidth(v_grid.xy)` outer `0.75px` dilated quad bounds (cyan), interior `LOD1` `4x1`/`4x2` subdivision cell seams (amber), and faint cell diagonals across `slug_text.frag` and `emoji_sprite.frag`
+  - `.overdraw`: true additive (`ONE + ONE`) hardware fragment touch accumulation distinguishing single-quad monochrome glyphs from multi-layer `COLRv0`/`COLRv1` emoji stacks while honoring opaque sheet stencil culling
+  - `.cacheStatus`: pure-Canvas geometric overlay (`slug_cache_overlay.dart`, zero `TextPainter`) distinguishing `liveVector` (warm amber frame + lightning badge) from `retainedCache` (cool emerald frame + check badge) without tainting retained textures
+- [x] **Step 4 cross-GPU goldens & verification tests (`step4_motion_cache_and_ux_test.dart`, `step4_goldens_test.dart`):**
+  - `step4_motion_on_deformed_surface.png`, `step4_ligature_selection_and_caret.png`, and `step4_debug_overlays.png`
+  - Automated proofs for zero-rebuild motion animations, `scale == 0` / `opacity == 0` safety, `autoRetained` 5-frame promotion with `drawCallCount == 0` and bit-for-bit `diffRatio == 0.0` pixel parity, `aggressiveCache` / `alwaysLiveVector` / canvas zoom wake, 6-widget shared-engine retained isolation under 4-slot ring churn + zero-leak disposal, 6-widget simultaneous live non-aliasing, and flat + `planar3D` `"ffi"` 1st/2nd/3rd-third ligature tap hit-testing
+
+## Step 4 Performance & Golden Metrics (Impeller `flutter_gpu`, Windows x64)
 
 | Benchmark / Gate (`1920x1080`, `100` steady-state frames) | Result | Notes |
 | :--- | :--- | :--- |
-| `pageTurn` 2-layer stenciled (`1533` glyphs across front/verso/background, `26,286` tris, `6` draws) | `p50 = 0.246 ms`, `p95 = 0.455 ms`, `p99 = 0.594 ms` | Front-to-back disjoint-bit stencil (`0x01`/`0x02`/`0x04`) + `LOD1 4x1` + `64x64` sheets |
-| `stickerPeel` 2-layer stenciled (`264` glyphs, `18,096` tris, `5` draws) | `p50 = 0.224 ms`, `p95 = 0.308 ms`, `p99 = 0.426 ms` | Single-sided diagonal peel (`doubleSided: false`) + rounded-corner SDF stencil |
-| `curvedPanel` concave XR HUD (`132` glyphs, `9,560` tris, `2` draws) | `p50 = 0.244 ms`, `p95 = 0.333 ms`, `p99 = 0.442 ms` | `LOD1 4x1` strip + toroidal concave dome normals |
-| `wave` sinusoidal banner (`511` glyphs, `16,992` tris, `2` draws) | `p50 = 0.234 ms`, `p95 = 0.298 ms`, `p99 = 0.370 ms` | `LOD1 4x2` grid (`15` verts / `16` tris per glyph) + analytic wave normals |
-| Native color ring & depth-stencil attachment | `4` color textures + `1` transient depth-stencil texture | Tracks framebuffer resizes `1:1` with zero leaks; `0` after `dispose()` |
-| Verification suites | `dart analyze`: 0 issues; `slug_font`: `45/45` VM + `43/43` Chrome Wasm; `flutter_slug`: `34/34` Impeller `--enable-flutter-gpu`; `gallery_bench`: `1/1` test + `flutter build web --wasm` (`24.3s`) | All 7 raw `.glsl` shaders + `harfbuzz.wasm` partitioned onto Web (zero `.shaderbundle` on Web); Linux CI runs `flutter test --platform chrome --wasm` |
+| `.cascade` motion on `curvedPanel` (`480` glyphs + `COLRv1` emojis, `5,840` tris, `1` draw) | `p50 = 0.260 ms`, `p95 = 0.376 ms`, `p99 = 0.463 ms` | **`meshBuildMs p99 = 0.000 ms`** — zero mesh rebuilds across animated `progress` |
+| Deformed selection + caret on `wave` (`480` glyphs, `12,304` tris, `2` draws) | `p50 = 0.332 ms`, `p95 = 0.607 ms`, `p99 = 0.770 ms` | `1` batched subdivided `decor_quad` draw + `1` `LOD1 4x2` Slug draw |
+| `SlugText` `autoRetained` steady-state (`SlugRenderPath.retainedCache`) | `p50 = 0.010 ms`, `p95 = 0.017 ms`, `p99 = 0.047 ms` | **`drawCallCount == 0`**, `triangleCount == 0`, **`diffRatio == 0.0`** parity vs live frame |
+| Ring isolation & resource bounds (`6` sibling `SlugText` widgets on `1` engine) | `colorRingTextureCount <= 4`, `retainedSnapshotCount = 6 -> 0` on dispose | `0.0` pixel diff across all `6` retained widgets after `8` live 4-slot ring churns |
+| Verification suites | `dart analyze`: 0 issues; `slug_font`: `45/45` VM + `43/43` Chrome Wasm; `flutter_slug`: `44/44` Impeller `--enable-flutter-gpu`; `gallery_bench`: `1/1` test + `flutter build web --wasm` (`22.4s`) | All `9` raw shaders (`surface_math.glsl`, `slug_text.*`, `emoji_sprite.*`, `sheet_surface.*`, `decor_quad.*`) + `harfbuzz.wasm` partitioned onto Web (zero `.shaderbundle` on Web); `0` CRLF files; byte-for-byte `slug_web_shader_fallback.dart` parity |
 
-## Step 4 Entry Criteria
+## Step 5 Entry Criteria
 
-Begin Step 4 only after Check-In #3 is approved and all items below remain green:
+Begin Step 5 only after Check-In #4 is approved and all items below remain green:
 
 1. `dart analyze` reports zero issues across all workspace packages.
 2. `packages/slug_font` passes `dart test` (VM FFI) and `dart test -p chrome --compiler dart2wasm` (Chrome Wasm + live VM parity).
-3. `packages/flutter_slug` passes `flutter test --enable-impeller --enable-flutter-gpu` (Step 0 + Step 2 + Step 3 native Impeller goldens & LOD/stencil tests) and `flutter test --platform chrome --wasm` (Linux CI Chrome Wasm goldens).
-4. `apps/gallery_bench` passes `flutter test` and `flutter build web --wasm`, bundling `harfbuzz.wasm` and all 7 raw `.glsl` shaders (excluding `.shaderbundle` on Web).
+3. `packages/flutter_slug` passes `flutter test --enable-impeller --enable-flutter-gpu` (Step 0 + Step 2 + Step 3 + Step 4 native Impeller goldens, motion, caching, hit-testing, and overlay tests) and `flutter test --platform chrome --wasm` (Linux CI Chrome Wasm goldens).
+4. `apps/gallery_bench` passes `flutter test` and `flutter build web --wasm`, bundling `harfbuzz.wasm` and all 9 raw shaders (excluding `.shaderbundle` on Web).
 5. All text, shader, config, and doc files maintain Unix `LF` line endings and byte-for-byte `slug_web_shader_fallback.dart` parity.

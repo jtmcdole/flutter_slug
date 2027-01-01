@@ -15,12 +15,14 @@ const Map<String, String> kSlugWebFallbackShaderSources = {
   'emoji_sprite.frag': _emojiSpriteFrag,
   'sheet_surface.vert': _sheetSurfaceVert,
   'sheet_surface.frag': _sheetSurfaceFrag,
+  'decor_quad.vert': _decorQuadVert,
+  'decor_quad.frag': _decorQuadFrag,
 };
 
 const String _surfaceMathGlsl = r'''
 // Shared surface deformation and analytic screen-space Jacobian math for
 // flutter_slug vertex shaders (slug_text.vert, emoji_sprite.vert,
-// sheet_surface.vert).
+// sheet_surface.vert, decor_quad.vert).
 //
 // Deformer kind dispatch (u_vert.u_deformerHeader.x):
 //   0.0 = SlugFlatDeformer          (LOD0 1x1 quad)
@@ -34,10 +36,11 @@ const float PI = 3.14159265358979323846;
 uniform VertUniforms {
   mat4 u_planarTransform; // bytes   0..63: 4x4 projective transform (kind == 1)
   vec4 u_viewportAndFb;   // bytes  64..79: (logicalW, logicalH, physW, physH)
-  vec4 u_deformerHeader;  // bytes  80..95: (kind, auxFlag, waveZMult, camDist)
+  vec4 u_deformerHeader;  // bytes  80..95: (kind, auxFlag, waveZMult, reserved)
   vec4 u_deformerParams;  // bytes  96..111: deformer-specific parameters
   vec4 u_deformerExtra;   // bytes 112..127: fold (originX, originY, dirX, dirY)
   vec4 u_sheetRect;       // bytes 128..143: (rectX, rectY, rectW, rectH)
+  vec4 u_motionHeader;    // bytes 144..159: (baseCluster, clusterCount, 0.0, camDist)
 } u_vert;
 
 struct SurfaceEval {
@@ -106,7 +109,7 @@ SurfaceEval evalSurfaceWithJacobian(vec2 localPos) {
   vec2 fbSize = max(u_vert.u_viewportAndFb.zw, vec2(1.0));
   vec2 dpr = fbSize / viewport;
   float kind = u_vert.u_deformerHeader.x;
-  float camDist = u_vert.u_deformerHeader.w;
+  float camDist = u_vert.u_motionHeader.w;
 
   SurfaceEval result;
   if (kind < 0.5) {
@@ -294,6 +297,12 @@ const String _slugTextVert = r'''
 
 #include <surface_math.glsl>
 
+// Per-cluster motion lookup table (RGBA32F, width 1024; 1x1 identity when inactive).
+// Each cluster occupies 2 consecutive texels:
+//   texel 0: (tx, ty, scale, rotationRadians)
+//   texel 1: (tintR_or_neg1, tintG, tintB, effectiveAlpha)
+uniform sampler2D u_motionTex;
+
 in vec2 a_localPos;      // Logical-pixel quad vertex (Y-down)
 in vec2 a_emCoord;       // Glyph-local em-space coordinate (Y-up)
 in vec2 a_dilateDir;     // Outward dilation signs (-1/0/+1, -1/0/+1) in glyph em-space
@@ -303,46 +312,105 @@ in vec4 a_bandMeta;      // (bandOriginX, bandOriginY, bandCount, opticalBoostEl
 in vec4 a_color;         // Unpremultiplied RGBA (or (1,1,1,groupOpacity) for gradients)
 in vec2 a_paintCoord;    // Emoji-local em-space coordinate (Y-up) for COLRv1 gradients
 in vec4 a_paintMeta;     // (paintKind, descTexelOffset, extendMode, signedInvFontSize)
+in vec4 a_clusterMeta;   // (clusterIndex, pivotX, pivotY, reserved)
+in vec4 a_gridCoord;     // (col, row, cols, rows) for wireframe cell overlay
 
 out vec2 v_emCoord;
 out vec2 v_paintCoord;
 out vec2 v_localPos;
 out vec3 v_normal;
 out float v_curlS;
+out vec4 v_grid;
 flat out vec4 v_bandTransform;
 flat out vec4 v_bandMeta;
 flat out vec4 v_color;
 flat out vec4 v_paintMeta;
 
+vec2 rotateAndScale2D(vec2 v, float s, float cosA, float sinA) {
+  return vec2(v.x * cosA - v.y * sinA, v.x * sinA + v.y * cosA) * s;
+}
+
 void main() {
-  SurfaceEval baseEval = evalSurfaceWithJacobian(a_localPos);
-
-  // Analytic screen-space pixel density along the glyph's local em axes.
-  // Works identically for standard text, COLRv0, mirrored verso pages, and
-  // arbitrary affine COLRv1 clip transforms under 3D tilt or curved folds.
-  vec2 uLocal = a_emBasis.xy;
-  vec2 vLocal = a_emBasis.zw;
-  vec2 dPixEmX = baseEval.dPixDx * uLocal.x + baseEval.dPixDy * uLocal.y;
-  vec2 dPixEmY = baseEval.dPixDx * vLocal.x + baseEval.dPixDy * vLocal.y;
-  float pxPerEmX = max(length(dPixEmX), 0.05);
-  float pxPerEmY = max(length(dPixEmY), 0.05);
-
-  // 0.75 physical-pixel outward dilation clamped to 2.5 logical px per axis
-  // so grazing-angle glyphs never clip or blow up at the cylinder horizon.
-  // Interior LOD1 seam vertices carry a_dilateDir == 0.0 so seams stay exact.
-  float maxEmStepX = 2.5 / max(length(uLocal), 1.0);
-  float maxEmStepY = 2.5 / max(length(vLocal), 1.0);
-  vec2 dEm = a_dilateDir * vec2(
-    clamp(0.75 / pxPerEmX, 0.0, maxEmStepX),
-    clamp(0.75 / pxPerEmY, 0.0, maxEmStepY)
-  );
-
-  vec2 dLocal = uLocal * dEm.x + vLocal * dEm.y;
-  vec2 dilatedLocal = a_localPos + dLocal;
-  vec2 dilatedEm = a_emCoord + dEm;
   float invFontSize = abs(a_paintMeta.w);
   float mirrorSignX = (a_paintMeta.w < 0.0) ? -1.0 : 1.0;
-  vec2 dilatedPaint = a_paintCoord + vec2(dLocal.x * mirrorSignX, -dLocal.y) * invFontSize;
+
+  // Orthogonal per-cluster motion evaluated BEFORE surface deformation so
+  // animations run at 60-120 FPS with zero mesh buffer rebuilds.
+  vec4 m0 = vec4(0.0, 0.0, 1.0, 0.0);
+  vec4 m1 = vec4(-1.0, 1.0, 1.0, 1.0);
+  int motionCount = int(round(u_vert.u_motionHeader.y));
+  if (motionCount > 0) {
+    int cIdx = int(round(a_clusterMeta.x));
+    if (cIdx >= 0 && cIdx < motionCount) {
+      int baseCluster = int(round(u_vert.u_motionHeader.x));
+      int texelIdx = (baseCluster + cIdx) * 2;
+      m0 = texelFetch(u_motionTex, ivec2(texelIdx & 1023, texelIdx >> 10), 0);
+      m1 = texelFetch(
+        u_motionTex,
+        ivec2((texelIdx + 1) & 1023, (texelIdx + 1) >> 10),
+        0
+      );
+    }
+  }
+
+  vec2 pivot = a_clusterMeta.yz;
+  vec2 trans = vec2(m0.x * mirrorSignX, m0.y);
+  float cScale = max(m0.z, 0.0);
+  float cRot = m0.w * mirrorSignX;
+  float cosR = cos(cRot);
+  float sinR = sin(cRot);
+  float effectiveAlpha = clamp(m1.w, 0.0, 1.0);
+
+  vec4 outColor = a_color;
+  if (m1.x >= 0.0) {
+    if (a_paintMeta.x < 0.5 && a_bandMeta.w > 0.5) {
+      // Monochrome text: replace ink RGB with tintOverride and apply alpha.
+      outColor = vec4(m1.rgb, effectiveAlpha);
+    } else {
+      // Color emojis (COLRv0, COLRv1 solid & gradients): tint multiplicatively.
+      outColor = vec4(a_color.rgb * m1.rgb, a_color.a * effectiveAlpha);
+    }
+  } else {
+    outColor.a = a_color.a * effectiveAlpha;
+  }
+
+  vec2 movedLocalPos = pivot + rotateAndScale2D(a_localPos - pivot, cScale, cosR, sinR) + trans;
+  vec2 uLocal = rotateAndScale2D(a_emBasis.xy, cScale, cosR, sinR);
+  vec2 vLocal = rotateAndScale2D(a_emBasis.zw, cScale, cosR, sinR);
+
+  vec2 dilatedLocal = movedLocalPos;
+  vec2 dilatedEm = a_emCoord;
+  vec2 dilatedPaint = a_paintCoord;
+
+  if (cScale > 1e-5 && effectiveAlpha > 1e-5) {
+    SurfaceEval baseEval = evalSurfaceWithJacobian(movedLocalPos);
+
+    // Analytic screen-space pixel density along the cluster-transformed em axes.
+    vec2 dPixEmX = baseEval.dPixDx * uLocal.x + baseEval.dPixDy * uLocal.y;
+    vec2 dPixEmY = baseEval.dPixDx * vLocal.x + baseEval.dPixDy * vLocal.y;
+    float pxPerEmX = max(length(dPixEmX), 0.05);
+    float pxPerEmY = max(length(dPixEmY), 0.05);
+
+    // 0.75 physical-pixel outward dilation clamped to 2.5 logical px per axis
+    // so grazing-angle glyphs never clip or blow up at the cylinder horizon.
+    // Interior LOD1 seam vertices carry a_dilateDir == 0.0 so seams stay exact.
+    float maxEmStepX = 2.5 / max(length(uLocal), 1.0);
+    float maxEmStepY = 2.5 / max(length(vLocal), 1.0);
+    vec2 dEm = a_dilateDir * vec2(
+      clamp(0.75 / pxPerEmX, 0.0, maxEmStepX),
+      clamp(0.75 / pxPerEmY, 0.0, maxEmStepY)
+    );
+
+    vec2 dLocalMoved = uLocal * dEm.x + vLocal * dEm.y;
+    vec2 dLocalUnmoved = a_emBasis.xy * dEm.x + a_emBasis.zw * dEm.y;
+    dilatedLocal = movedLocalPos + dLocalMoved;
+    dilatedEm = a_emCoord + dEm;
+    dilatedPaint = a_paintCoord + vec2(dLocalUnmoved.x * mirrorSignX, -dLocalUnmoved.y) * invFontSize;
+  } else {
+    // Collapse hidden/zero-scale clusters cleanly to pivot without NaNs.
+    dilatedLocal = pivot + trans;
+    outColor.a = 0.0;
+  }
 
   SurfaceEval finalEval = evalSurfaceWithJacobian(dilatedLocal);
 
@@ -351,9 +419,10 @@ void main() {
   v_localPos = dilatedLocal;
   v_normal = finalEval.normal;
   v_curlS = finalEval.curlS;
+  v_grid = a_gridCoord;
   v_bandTransform = a_bandTransform;
   v_bandMeta = a_bandMeta;
-  v_color = a_color;
+  v_color = outColor;
   v_paintMeta = a_paintMeta;
 
   gl_Position = finalEval.clipPos;
@@ -380,6 +449,7 @@ in vec2 v_paintCoord;
 in vec2 v_localPos;
 in vec3 v_normal;
 in float v_curlS;
+in vec4 v_grid;
 flat in vec4 v_bandTransform;
 flat in vec4 v_bandMeta;
 flat in vec4 v_color;
@@ -673,10 +743,43 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
   return result;
 }
 
+// Cool-to-hot diagnostic ramp mapping actual curve loop iterations:
+//   0      -> dark navy
+//   1..2   -> deep blue
+//   3..5   -> cyan -> emerald green
+//   6..9   -> warm yellow -> orange
+//   10+    -> bright crimson red
+vec3 bandHeatmapColor(float evalCount) {
+  vec3 cNavy = vec3(0.06, 0.10, 0.28);
+  vec3 cBlue = vec3(0.11, 0.30, 0.86);
+  vec3 cCyan = vec3(0.05, 0.76, 0.74);
+  vec3 cGreen = vec3(0.22, 0.84, 0.34);
+  vec3 cYellow = vec3(0.98, 0.86, 0.14);
+  vec3 cOrange = vec3(0.99, 0.46, 0.08);
+  vec3 cRed = vec3(0.96, 0.12, 0.16);
+
+  vec3 res;
+  if (evalCount <= 1.0) {
+    res = mix(cNavy, cBlue, clamp(evalCount, 0.0, 1.0));
+  } else if (evalCount <= 3.0) {
+    res = mix(cBlue, cCyan, (evalCount - 1.0) * 0.5);
+  } else if (evalCount <= 5.0) {
+    res = mix(cCyan, cGreen, (evalCount - 3.0) * 0.5);
+  } else if (evalCount <= 7.0) {
+    res = mix(cGreen, cYellow, (evalCount - 5.0) * 0.5);
+  } else if (evalCount <= 10.0) {
+    res = mix(cYellow, cOrange, (evalCount - 7.0) / 3.0);
+  } else {
+    res = mix(cOrange, cRed, clamp((evalCount - 10.0) / 4.0, 0.0, 1.0));
+  }
+  return res;
+}
+
 void main() {
   // HARDWARE INVARIANT #1: Hoist fwidth(v_emCoord) to line 1 of main(), above
   // every if/branch/discard, and NEVER use early return statements in main().
   vec2 emsPerPixel = max(fwidth(v_emCoord), vec2(1e-5));
+  vec2 gridFw = max(fwidth(v_grid.xy), vec2(1e-4));
   vec2 pixelsPerEm = 1.0 / emsPerPixel;
 
   float R = max(u_frag.u_curlParams.x, 1.0);
@@ -711,6 +814,8 @@ void main() {
     bandCount - 1
   );
 
+  uint curveIters = 0u;
+
   // 1. Horizontal (+X) raycast
   float xcov = 0.0;
   float xwgt = 0.0;
@@ -720,6 +825,7 @@ void main() {
   ivec2 hListLoc = calcBandLoc(glyphLoc, hBand.y);
 
   for (uint i = 0u; i < hCount; ++i) {
+    curveIters += 1u;
     uvec2 curveLoc = fetchBand(calcBandLoc(hListLoc, i));
     ivec2 cLoc = ivec2(int(curveLoc.x), int(curveLoc.y));
     vec4 p12 = texelFetch(u_curveTex, cLoc, 0) - vec4(v_emCoord, v_emCoord);
@@ -754,6 +860,7 @@ void main() {
   ivec2 vListLoc = calcBandLoc(glyphLoc, vBand.y);
 
   for (uint i = 0u; i < vCount; ++i) {
+    curveIters += 1u;
     uvec2 curveLoc = fetchBand(calcBandLoc(vListLoc, i));
     ivec2 cLoc = ivec2(int(curveLoc.x), int(curveLoc.y));
     vec4 p12 = texelFetch(u_curveTex, cLoc, 0) - vec4(v_emCoord, v_emCoord);
@@ -783,70 +890,122 @@ void main() {
   int paintKind = int(round(v_paintMeta.x));
   float opticalBoostFlag = u_frag.u_renderParams.x;
   float specularIntensity = clamp(u_frag.u_renderParams.y, 0.0, 1.0);
-  float debugMode = u_frag.u_renderParams.z;
+  int debugMode = int(round(u_frag.u_renderParams.z));
   float shadingStrength = clamp(u_frag.u_renderParams.w, 0.0, 1.0);
 
   // Use if/else rather than early return so SPIRV-Cross never wraps main()
   // in a do { ... break; } while (false) loop (preserves ANGLE/D3D11 fwidth).
-  if (cov <= 0.001) {
-    frag_color = vec4(0.0);
+  if (debugMode == 2) {
+    // SlugDebugOverlayMode.bandHeatmap: visualize executed curve iterations
+    // across the bounding quad with a crisp glyph ink contour highlight.
+    vec3 heatRgb = bandHeatmapColor(float(curveIters));
+    float contour = 4.0 * cov * (1.0 - cov);
+    vec3 finalRgb = clamp(
+      mix(heatRgb * 0.72, heatRgb * 1.08 + vec3(0.10), cov) + vec3(contour * 0.55),
+      0.0,
+      1.0
+    );
+    float alpha = mix(0.56, 0.96, cov);
+    frag_color = vec4(finalRgb * alpha, alpha);
+  } else if (debugMode == 3) {
+    // SlugDebugOverlayMode.overdraw: additive fragment touch counter
+    // (blend equation ONE + ONE set by engine). Single quad = cool crimson,
+    // multi-layer COLRv0/COLRv1 stacks heat up through orange to gold/white.
+    vec3 quantumRgb = vec3(0.18, 0.055, 0.02) + vec3(0.05, 0.03, 0.02) * cov;
+    float quantumA = 0.22 + 0.06 * cov;
+    frag_color = vec4(quantumRgb, quantumA);
   } else {
-    // Optical stem contrast boost applies only to monochrome text glyphs,
-    // never to layered COLRv0/COLRv1 color emojis.
-    if (opticalBoostFlag > 0.5 && v_bandMeta.w > 0.5) {
-      cov = mix(cov, sqrt(cov), 0.22);
-    }
-
-    vec4 paintPremul;
-    if (paintKind == 0) {
-      paintPremul = vec4(v_color.rgb * v_color.a, v_color.a);
-    } else {
-      int descBase = int(round(v_paintMeta.y));
-      int extendMode = int(round(v_paintMeta.z));
-      paintPremul = evalGradientPaint(paintKind, descBase, extendMode, v_paintCoord) * v_color.a;
-    }
-
-    if (paintPremul.a > 1e-5) {
-      if (maxCurlS > 0.5) {
-        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
-        vec3 N = normalize(v_normal);
-        if (layerMode > 1.5) {
-          N = -N;
-        }
-        vec3 L = normalize(vec3(0.06, -0.14, 0.988));
-        float ndotl = clamp(dot(N, L), 0.0, 1.0);
-        float diffuse = 0.74 + 0.26 * ndotl;
-        float shadow = computeCurlShadow(v_localPos, u_frag.u_curlGeom, u_frag.u_curlParams);
-        float light = diffuse * shadow;
-        vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light), 0.0, 1.0);
-        paintPremul.rgb = litRgb * paintPremul.a;
-      } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
-        vec3 baseRgb = paintPremul.rgb / paintPremul.a;
-        vec3 N = normalize(v_normal);
-        if (N.z < 0.0) {
-          N = -N;
-        }
-        vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
-        vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-        float ndotl = clamp(dot(N, L), 0.0, 1.0);
-        float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
-        float shadeMix = max(specularIntensity, shadingStrength);
-        vec3 litRgb = clamp(
-          baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40),
-          0.0,
-          1.0
-        );
-        paintPremul.rgb = litRgb * paintPremul.a;
+    vec4 inkOut = vec4(0.0);
+    if (cov > 0.001) {
+      // Optical stem contrast boost applies only to monochrome text glyphs,
+      // never to layered COLRv0/COLRv1 color emojis.
+      if (opticalBoostFlag > 0.5 && v_bandMeta.w > 0.5) {
+        cov = mix(cov, sqrt(cov), 0.22);
       }
+
+      vec4 paintPremul;
+      if (paintKind == 0) {
+        paintPremul = vec4(v_color.rgb * v_color.a, v_color.a);
+      } else {
+        int descBase = int(round(v_paintMeta.y));
+        int extendMode = int(round(v_paintMeta.z));
+        vec4 gradPremul = evalGradientPaint(paintKind, descBase, extendMode, v_paintCoord);
+        paintPremul = vec4(
+          gradPremul.rgb * v_color.rgb * v_color.a,
+          gradPremul.a * v_color.a
+        );
+      }
+
+      if (paintPremul.a > 1e-5) {
+        if (maxCurlS > 0.5) {
+          vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+          vec3 N = normalize(v_normal);
+          if (layerMode > 1.5) {
+            N = -N;
+          }
+          vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+          float ndotl = clamp(dot(N, L), 0.0, 1.0);
+          float diffuse = 0.74 + 0.26 * ndotl;
+          float shadow = computeCurlShadow(v_localPos, u_frag.u_curlGeom, u_frag.u_curlParams);
+          float light = diffuse * shadow;
+          vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light), 0.0, 1.0);
+          paintPremul.rgb = litRgb * paintPremul.a;
+        } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
+          vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+          vec3 N = normalize(v_normal);
+          if (N.z < 0.0) {
+            N = -N;
+          }
+          vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
+          vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+          float ndotl = clamp(dot(N, L), 0.0, 1.0);
+          float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+          float shadeMix = max(specularIntensity, shadingStrength);
+          vec3 litRgb = clamp(
+            baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40),
+            0.0,
+            1.0
+          );
+          paintPremul.rgb = litRgb * paintPremul.a;
+        }
+        if (debugMode == 4) {
+          // Direct engine call cacheStatus hint (liveVector = warm amber).
+          vec3 baseRgb = paintPremul.rgb / paintPremul.a;
+          vec3 amberRgb = mix(baseRgb, vec3(0.96, 0.62, 0.04), 0.40);
+          paintPremul.rgb = amberRgb * paintPremul.a;
+        }
+      }
+
+      inkOut = paintPremul * cov;
     }
 
-    // Step 4 debug overlay hook (keeps debugMode statically live).
-    if (debugMode > 0.5 && maxCurlS < -1000.0) {
-      paintPremul = vec4(1.0, 0.0, 1.0, 1.0);
-    }
+    if (debugMode == 1) {
+      // SlugDebugOverlayMode.wireframe: render crisp outer 0.75px dilated quad
+      // bounds (cyan), interior LOD1 4x1/4x2 subdivision seams (amber), and
+      // faint cell diagonals over dimmed glyph ink.
+      vec2 distToOuter = min(v_grid.xy, v_grid.zw - v_grid.xy) / gridFw;
+      float outerEdge = 1.0 - smoothstep(0.65, 1.45, min(distToOuter.x, distToOuter.y));
 
-    // Premultiplied alpha output for Flutter ui.Image compositing.
-    frag_color = paintPremul * cov;
+      vec2 fracG = fract(v_grid.xy);
+      vec2 distToCell = min(fracG, 1.0 - fracG) / gridFw;
+      float cellEdge = (1.0 - smoothstep(0.50, 1.25, min(distToCell.x, distToCell.y))) *
+                       (1.0 - outerEdge);
+
+      float diagDist = abs(fracG.x + fracG.y - 1.0) / max(gridFw.x + gridFw.y, 1e-4);
+      float diagEdge = (1.0 - smoothstep(0.30, 0.95, diagDist)) *
+                       (1.0 - max(outerEdge, cellEdge));
+
+      vec4 dimmedInk = inkOut * 0.55;
+      vec3 wireRgb = vec3(0.0, 0.90, 1.0) * outerEdge +
+                     vec3(1.0, 0.62, 0.11) * cellEdge +
+                     vec3(0.35, 0.85, 1.0) * (diagEdge * 0.28);
+      float wireA = clamp(outerEdge * 0.95 + cellEdge * 0.90 + diagEdge * 0.24, 0.0, 1.0);
+      vec4 wirePremul = vec4(wireRgb * wireA, wireA);
+      // Composite wireframe over dimmed ink in premultiplied alpha space.
+      frag_color = wirePremul + dimmedInk * (1.0 - wirePremul.a);
+    } else {
+      frag_color = inkOut;
+    }
   }
 }
 ''';
@@ -856,23 +1015,75 @@ const String _emojiSpriteVert = r'''
 
 #include <surface_math.glsl>
 
-in vec2 a_localPos; // Logical-pixel quad vertex (Y-down)
-in vec2 a_uv;       // Normalized atlas UV in [0..1]
-in vec4 a_tint;     // Unpremultiplied RGBA tint/opacity
+// Per-cluster motion lookup table (RGBA32F, width 1024; 1x1 identity when inactive).
+uniform sampler2D u_motionTex;
+
+in vec2 a_localPos;    // Logical-pixel quad vertex (Y-down)
+in vec2 a_uv;          // Normalized atlas UV in [0..1]
+in vec4 a_tint;        // Unpremultiplied RGBA tint/opacity
+in vec4 a_clusterMeta; // (clusterIndex, pivotX, pivotY, mirrorSignX)
+in vec4 a_gridCoord;   // (col, row, cols, rows) for wireframe overlay
 
 out vec2 v_uv;
 out vec2 v_localPos;
 out vec3 v_normal;
 out float v_curlS;
+out vec4 v_grid;
 flat out vec4 v_tint;
 
+vec2 rotateAndScale2D(vec2 v, float s, float cosA, float sinA) {
+  return vec2(v.x * cosA - v.y * sinA, v.x * sinA + v.y * cosA) * s;
+}
+
 void main() {
-  SurfaceEval eval = evalSurfaceWithJacobian(a_localPos);
+  float mirrorSignX = (a_clusterMeta.w < 0.0) ? -1.0 : 1.0;
+
+  vec4 m0 = vec4(0.0, 0.0, 1.0, 0.0);
+  vec4 m1 = vec4(-1.0, 1.0, 1.0, 1.0);
+  int motionCount = int(round(u_vert.u_motionHeader.y));
+  if (motionCount > 0) {
+    int cIdx = int(round(a_clusterMeta.x));
+    if (cIdx >= 0 && cIdx < motionCount) {
+      int baseCluster = int(round(u_vert.u_motionHeader.x));
+      int texelIdx = (baseCluster + cIdx) * 2;
+      m0 = texelFetch(u_motionTex, ivec2(texelIdx & 1023, texelIdx >> 10), 0);
+      m1 = texelFetch(
+        u_motionTex,
+        ivec2((texelIdx + 1) & 1023, (texelIdx + 1) >> 10),
+        0
+      );
+    }
+  }
+
+  vec2 pivot = a_clusterMeta.yz;
+  vec2 trans = vec2(m0.x * mirrorSignX, m0.y);
+  float cScale = max(m0.z, 0.0);
+  float cRot = m0.w * mirrorSignX;
+  float cosR = cos(cRot);
+  float sinR = sin(cRot);
+  float effectiveAlpha = clamp(m1.w, 0.0, 1.0);
+
+  vec4 outTint = a_tint;
+  if (m1.x >= 0.0) {
+    outTint = vec4(a_tint.rgb * m1.rgb, a_tint.a * effectiveAlpha);
+  } else {
+    outTint.a = a_tint.a * effectiveAlpha;
+  }
+
+  vec2 movedLocalPos = (cScale > 1e-5 && effectiveAlpha > 1e-5)
+    ? (pivot + rotateAndScale2D(a_localPos - pivot, cScale, cosR, sinR) + trans)
+    : (pivot + trans);
+  if (cScale <= 1e-5 || effectiveAlpha <= 1e-5) {
+    outTint.a = 0.0;
+  }
+
+  SurfaceEval eval = evalSurfaceWithJacobian(movedLocalPos);
   v_uv = a_uv;
-  v_localPos = a_localPos;
+  v_localPos = movedLocalPos;
   v_normal = eval.normal;
   v_curlS = eval.curlS;
-  v_tint = a_tint;
+  v_grid = a_gridCoord;
+  v_tint = outTint;
   gl_Position = eval.clipPos;
 }
 ''';
@@ -883,7 +1094,7 @@ const String _emojiSpriteFrag = r'''
 const float PI = 3.14159265358979323846;
 
 uniform SpriteFragUniforms {
-  vec4 u_spriteParams; // (specularIntensity, shadingStrength, reserved0, reserved1)
+  vec4 u_spriteParams; // (specularIntensity, shadingStrength, debugOverlay, reserved)
   vec4 u_curlGeom;     // (foldOriginX, foldOriginY, dirX, dirY)
   vec4 u_curlParams;   // (radius, curlActive, layerMode, maxCurlS)
 } u_spriteFrag;
@@ -894,6 +1105,7 @@ in vec2 v_uv;
 in vec2 v_localPos;
 in vec3 v_normal;
 in float v_curlS;
+in vec4 v_grid;
 flat in vec4 v_tint;
 
 out vec4 frag_color;
@@ -947,6 +1159,9 @@ float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
 }
 
 void main() {
+  // Hoist screen-space derivative above every conditional discard.
+  vec2 gridFw = max(fwidth(v_grid.xy), vec2(1e-4));
+
   float R = max(u_spriteFrag.u_curlParams.x, 1.0);
   float curlActive = u_spriteFrag.u_curlParams.y;
   float layerMode = u_spriteFrag.u_curlParams.z;
@@ -969,50 +1184,78 @@ void main() {
   vec4 premul = vec4(texel.rgb * v_tint.rgb * v_tint.a, texel.a * v_tint.a);
   float specularIntensity = clamp(u_spriteFrag.u_spriteParams.x, 0.0, 1.0);
   float shadingStrength = clamp(u_spriteFrag.u_spriteParams.y, 0.0, 1.0);
-  float keepParams = (u_spriteFrag.u_spriteParams.z +
-                      u_spriteFrag.u_spriteParams.w) * 0.0;
+  int debugMode = int(round(u_spriteFrag.u_spriteParams.z));
+  float keepReserved = u_spriteFrag.u_spriteParams.w * 0.0;
 
-  if (premul.a <= 0.001) {
-    frag_color = vec4(0.0);
+  if (debugMode == 3) {
+    // Additive overdraw fragment touch count for sprite quads.
+    frag_color = vec4(0.18 + keepReserved, 0.055, 0.02, 0.22);
   } else {
-    if (maxCurlS > 0.5) {
-      vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
-      vec3 N = normalize(v_normal);
-      if (layerMode > 1.5) {
-        N = -N;
+    vec4 spriteOut = vec4(0.0);
+    if (premul.a > 0.001) {
+      if (maxCurlS > 0.5) {
+        vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
+        vec3 N = normalize(v_normal);
+        if (layerMode > 1.5) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float diffuse = 0.74 + 0.26 * ndotl;
+        float shadow = computeCurlShadow(
+          v_localPos,
+          u_spriteFrag.u_curlGeom,
+          u_spriteFrag.u_curlParams
+        );
+        float light = diffuse * shadow;
+        vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light) + vec3(keepReserved), 0.0, 1.0);
+        premul.rgb = litRgb * premul.a;
+      } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
+        vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
+        vec3 N = normalize(v_normal);
+        if (N.z < 0.0) {
+          N = -N;
+        }
+        vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
+        vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+        float ndotl = clamp(dot(N, L), 0.0, 1.0);
+        float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+        float shadeMix = max(specularIntensity, shadingStrength);
+        vec3 litRgb = clamp(
+          baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40) + vec3(keepReserved),
+          0.0,
+          1.0
+        );
+        premul.rgb = litRgb * premul.a;
+      } else {
+        premul.rgb += vec3(keepReserved);
       }
-      vec3 L = normalize(vec3(0.06, -0.14, 0.988));
-      float ndotl = clamp(dot(N, L), 0.0, 1.0);
-      float diffuse = 0.74 + 0.26 * ndotl;
-      float shadow = computeCurlShadow(
-        v_localPos,
-        u_spriteFrag.u_curlGeom,
-        u_spriteFrag.u_curlParams
-      );
-      float light = diffuse * shadow;
-      vec3 litRgb = clamp(baseRgb * mix(0.62, 1.0, light) + vec3(keepParams), 0.0, 1.0);
-      premul.rgb = litRgb * premul.a;
-    } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
-      vec3 baseRgb = clamp(premul.rgb / premul.a, 0.0, 1.0);
-      vec3 N = normalize(v_normal);
-      if (N.z < 0.0) {
-        N = -N;
-      }
-      vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
-      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-      float ndotl = clamp(dot(N, L), 0.0, 1.0);
-      float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
-      float shadeMix = max(specularIntensity, shadingStrength);
-      vec3 litRgb = clamp(
-        baseRgb * mix(1.0, 0.80 + 0.20 * ndotl, shadeMix) + vec3(spec * 0.40) + vec3(keepParams),
-        0.0,
-        1.0
-      );
-      premul.rgb = litRgb * premul.a;
-    } else {
-      premul.rgb += vec3(keepParams);
+      spriteOut = premul;
     }
-    frag_color = premul;
+
+    if (debugMode == 1) {
+      vec2 distToOuter = min(v_grid.xy, v_grid.zw - v_grid.xy) / gridFw;
+      float outerEdge = 1.0 - smoothstep(0.65, 1.45, min(distToOuter.x, distToOuter.y));
+      vec2 fracG = fract(v_grid.xy);
+      vec2 distToCell = min(fracG, 1.0 - fracG) / gridFw;
+      float cellEdge = (1.0 - smoothstep(0.50, 1.25, min(distToCell.x, distToCell.y))) *
+                       (1.0 - outerEdge);
+
+      vec4 dimmed = spriteOut * 0.60;
+      vec3 wireRgb = vec3(0.0, 0.90, 1.0) * outerEdge +
+                     vec3(1.0, 0.62, 0.11) * cellEdge;
+      float wireA = clamp(outerEdge * 0.95 + cellEdge * 0.90, 0.0, 1.0);
+      vec4 wirePremul = vec4(wireRgb * wireA, wireA);
+      frag_color = wirePremul + dimmed * (1.0 - wirePremul.a);
+    } else if (debugMode == 2) {
+      // Sprite quads evaluate zero Bezier curves -> subtle navy/blue tint.
+      vec3 heatRgb = vec3(0.08, 0.14, 0.36);
+      float baseA = max(spriteOut.a, 0.42);
+      vec3 mixedRgb = mix(heatRgb, spriteOut.rgb / max(spriteOut.a, 1e-4), spriteOut.a * 0.45);
+      frag_color = vec4(mixedRgb * baseA, baseA);
+    } else {
+      frag_color = spriteOut;
+    }
   }
 }
 ''';
@@ -1198,5 +1441,163 @@ void main() {
   }
 
   frag_color = vec4(litRgb * baseAlpha, baseAlpha);
+}
+''';
+
+const String _decorQuadVert = r'''
+#version 460 core
+
+#include <surface_math.glsl>
+
+in vec2 a_localPos; // Logical-pixel vertex on the surface (Y-down)
+in vec4 a_color;    // Unpremultiplied RGBA decoration color
+
+out vec2 v_localPos;
+out vec3 v_normal;
+out float v_curlS;
+flat out vec4 v_color;
+
+void main() {
+  SurfaceEval eval = evalSurfaceWithJacobian(a_localPos);
+  v_localPos = a_localPos;
+  v_normal = eval.normal;
+  v_curlS = eval.curlS;
+  v_color = a_color;
+  gl_Position = eval.clipPos;
+}
+''';
+
+const String _decorQuadFrag = r'''
+#version 460 core
+
+const float PI = 3.14159265358979323846;
+
+uniform DecorFragUniforms {
+  vec4 u_decorParams; // (specularIntensity, shadingStrength, debugOverlay, reserved)
+  vec4 u_curlGeom;    // (foldOriginX, foldOriginY, dirX, dirY)
+  vec4 u_curlParams;  // (radius, curlActive, layerMode, maxCurlS)
+} u_decorFrag;
+
+in vec2 v_localPos;
+in vec3 v_normal;
+in float v_curlS;
+flat in vec4 v_color;
+
+out vec4 frag_color;
+
+float computeCurlShadow(vec2 localPos, vec4 curlGeom, vec4 curlParams) {
+  float R = max(curlParams.x, 1.0);
+  float curlActive = curlParams.y;
+  float layerMode = curlParams.z;
+  float maxCurlS = curlParams.w;
+  float result = 1.0;
+
+  if (maxCurlS > 0.5) {
+    vec2 foldOrigin = curlGeom.xy;
+    vec2 foldDir = curlGeom.zw;
+    float s = dot(localPos - foldOrigin, foldDir);
+    float liftStrength = clamp(maxCurlS / (R * 1.25), 0.0, 1.0);
+
+    if (layerMode < 0.5) {
+      float shadowSpan = R * 1.65;
+      float d = max(s - R * 0.35, 0.0);
+      float t = clamp(d / max(shadowSpan, 1.0), 0.0, 1.0);
+      float smoothFalloff = t * t * (3.0 - 2.0 * t);
+      result = mix(1.0 - 0.38 * liftStrength, 1.0, smoothFalloff);
+    } else if (layerMode < 1.5) {
+      float piR = PI * R;
+      float flapReach = max(maxCurlS - piR, 0.0);
+      float flapStrength = clamp(flapReach / (R * 0.8), 0.0, 1.0);
+      float softW = max(R * 0.75, 16.0);
+
+      float sClamped = min(s, 0.0);
+      float creaseT = smoothstep(-R * 1.6, 0.0, sClamped);
+      float creaseShade = 0.14 * liftStrength * creaseT;
+
+      float flapMask = smoothstep(-flapReach - softW, -flapReach + softW * 0.4, sClamped);
+      float flapShade = 0.16 * flapStrength * flapMask;
+      float baseShadow = 1.0 - (creaseShade + flapShade);
+
+      if (s > 0.0 && curlActive > 0.5) {
+        float u = clamp(s / (0.5 * PI * R), 0.0, 1.0);
+        result = mix(baseShadow, baseShadow * 0.68, u * u);
+      } else {
+        result = baseShadow;
+      }
+    } else {
+      float piR = PI * R;
+      float rollT = clamp((s - 0.5 * piR) / max(0.5 * piR, 1e-4), 0.0, 1.0);
+      result = mix(0.76, 0.94, rollT * (2.0 - rollT));
+    }
+  }
+  return result;
+}
+
+void main() {
+  float R = max(u_decorFrag.u_curlParams.x, 1.0);
+  float curlActive = u_decorFrag.u_curlParams.y;
+  float layerMode = u_decorFrag.u_curlParams.z;
+  float maxCurlS = u_decorFrag.u_curlParams.w;
+  float horizonS = 0.5 * PI * R;
+
+  if (curlActive > 0.5) {
+    if (layerMode > 0.5 && layerMode < 1.5) {
+      if (v_curlS > horizonS) {
+        discard;
+      }
+    } else if (layerMode > 1.5) {
+      if (v_curlS <= horizonS) {
+        discard;
+      }
+    }
+  }
+
+  float specularIntensity = clamp(u_decorFrag.u_decorParams.x, 0.0, 1.0);
+  float shadingStrength = clamp(u_decorFrag.u_decorParams.y, 0.0, 1.0);
+  int debugMode = int(round(u_decorFrag.u_decorParams.z));
+  float keepReserved = u_decorFrag.u_decorParams.w * 0.0;
+
+  if (debugMode == 3) {
+    frag_color = vec4(0.14 + keepReserved, 0.05, 0.02, 0.18);
+  } else {
+    vec3 baseRgb = v_color.rgb;
+    float baseAlpha = v_color.a;
+    vec3 litRgb = baseRgb;
+
+    if (maxCurlS > 0.5) {
+      vec3 N = normalize(v_normal);
+      if (layerMode > 1.5) {
+        N = -N;
+      }
+      vec3 L = normalize(vec3(0.06, -0.14, 0.988));
+      float ndotl = clamp(dot(N, L), 0.0, 1.0);
+      float diffuse = 0.74 + 0.26 * ndotl;
+      float shadow = computeCurlShadow(
+        v_localPos,
+        u_decorFrag.u_curlGeom,
+        u_decorFrag.u_curlParams
+      );
+      litRgb = clamp(baseRgb * mix(0.66, 1.0, diffuse * shadow) + vec3(keepReserved), 0.0, 1.0);
+    } else if (specularIntensity > 0.001 || shadingStrength > 0.001) {
+      vec3 N = normalize(v_normal);
+      if (N.z < 0.0) {
+        N = -N;
+      }
+      vec3 L = normalize(vec3(-0.25, -0.35, 0.90));
+      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+      float ndotl = clamp(dot(N, L), 0.0, 1.0);
+      float spec = pow(max(dot(N, H), 0.0), 24.0) * specularIntensity;
+      float shadeMix = max(specularIntensity, shadingStrength);
+      litRgb = clamp(
+        baseRgb * mix(1.0, 0.78 + 0.22 * ndotl, shadeMix) + vec3(spec * 0.28) + vec3(keepReserved),
+        0.0,
+        1.0
+      );
+    } else {
+      litRgb = clamp(baseRgb + vec3(keepReserved), 0.0, 1.0);
+    }
+
+    frag_color = vec4(litRgb * baseAlpha, baseAlpha);
+  }
 }
 ''';
