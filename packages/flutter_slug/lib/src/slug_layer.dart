@@ -109,8 +109,9 @@ final class SlugLayer {
   /// Optional deformed backing sheet color drawn with hardware stencil masking
   /// before this layer's glyphs.
   ///
-  /// When opaque (`alpha >= 1.0`), this sheet stamps its disjoint stencil bit
-  /// so all layers behind it skip fragment shading on occluded pixels.
+  /// When opaque (`alpha >= 1.0`), this sheet stamps its monotonic 8-bit
+  /// stencil layer ID (`255 -> 1`) so all layers behind it skip fragment
+  /// shading on occluded pixels.
   final ui.Color? sheetColor;
 
   /// Optional color for the overturned back face (`s > pi*R/2`) of a

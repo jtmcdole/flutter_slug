@@ -94,8 +94,8 @@ final class _WebShaderSources {
 /// Zero-PlatformView WebGL2 `OffscreenCanvas` GPU backend for [SlugEngine].
 ///
 /// Translates the single-source GLSL 460 shaders into `#version 300 es`,
-/// runs front-to-back disjoint-bit hardware stencil masking (resetting
-/// `gl.stencilMask(0xFF)` before every `gl.clear`), supports incremental
+/// runs front-to-back monotonic 8-bit hardware stencil masking (`255 -> 1`,
+/// resetting `gl.stencilMask(0xFF)` before every `gl.clear`), supports incremental
 /// `texSubImage2D` dirty-row uploads, queries GPU frame latency via
 /// `EXT_disjoint_timer_query_webgl2` when available, and exports frames
 /// synchronously via `OffscreenCanvas.transferToImageBitmap()` ->
@@ -1551,9 +1551,7 @@ final class SlugEngineBackend {
       case .stampOpaqueSheet:
         gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
         gl.stencilFunc(
-          st.readMask == 0
-              ? web.WebGL2RenderingContext.ALWAYS
-              : web.WebGL2RenderingContext.EQUAL,
+          web.WebGL2RenderingContext.GREATER,
           st.reference,
           st.readMask,
         );
@@ -1563,7 +1561,7 @@ final class SlugEngineBackend {
           web.WebGL2RenderingContext.KEEP,
           web.WebGL2RenderingContext.REPLACE,
         );
-      case .matchSheetBit:
+      case .matchSheetId:
         gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
         gl.stencilFunc(
           web.WebGL2RenderingContext.EQUAL,
@@ -1578,7 +1576,11 @@ final class SlugEngineBackend {
         );
       case .rejectHigherOpaque:
         gl.enable(web.WebGL2RenderingContext.STENCIL_TEST);
-        gl.stencilFunc(web.WebGL2RenderingContext.EQUAL, 0, st.readMask);
+        gl.stencilFunc(
+          web.WebGL2RenderingContext.GEQUAL,
+          st.reference,
+          st.readMask,
+        );
         gl.stencilMask(0x00);
         gl.stencilOp(
           web.WebGL2RenderingContext.KEEP,

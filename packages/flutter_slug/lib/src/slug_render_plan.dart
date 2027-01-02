@@ -30,16 +30,18 @@ enum SlugStencilMode {
   /// Stencil test disabled / always pass with zero writes.
   none,
 
-  /// Opaque sheet stamp: passes where `(stencil & readMask) == 0` and writes
-  /// `writeMask` (with `ref = writeMask`).
+  /// Opaque sheet stamp using monotonic 8-bit layer IDs (`255` topmost down to
+  /// `1`): passes where `(reference & readMask) > (stencil & readMask)` and
+  /// writes `reference` (`writeMask = 0xFF`).
   stampOpaqueSheet,
 
-  /// Matches the exact stencil bit stamped by this sub-pass's sheet:
-  /// `(stencil & readMask) == ref`, `writeMask = 0`.
-  matchSheetBit,
+  /// Matches the exact 8-bit layer ID stamped by this sub-pass's sheet:
+  /// `(reference & readMask) == (stencil & readMask)`, `writeMask = 0x00`.
+  matchSheetId,
 
-  /// Rejects pixels covered by any higher opaque layer:
-  /// `(stencil & readMask) == 0`, `writeMask = 0`.
+  /// Rejects pixels covered by any higher opaque layer whose stamped ID is
+  /// strictly greater than `reference`: passes where
+  /// `(reference & readMask) >= (stencil & readMask)`, `writeMask = 0x00`.
   rejectHigherOpaque,
 }
 
@@ -190,14 +192,21 @@ final class SlugSubPassPlan {
 
 /// Ordered GPU render plan produced from a back-to-front list of [SlugLayer]s.
 final class SlugRenderPlan {
+  /// Maximum number of mutually occluding opaque sheet sub-passes supported by
+  /// monotonic 8-bit stencil layer IDs (`255` topmost down to `1`; `0` is the
+  /// cleared background value).
+  static const int maxOpaqueStencilLayers = 255;
+
   /// Creates a render plan.
   const SlugRenderPlan({required this.subPasses, required this.usesStencil});
 
   /// Ordered sub-passes to encode within a single GPU render pass:
-  /// 1. Opaque sheet passes **front-to-back** (stamping disjoint stencil bits
-  ///    so occluded lower layers skip `slug_text.frag`'s 16-band curve loops).
-  /// 2. Non-opaque layers **back-to-front** (testing against higher opaque
-  ///    stencil bits for exact occlusion and `srcOver` compositing).
+  /// 1. Opaque sheet passes **front-to-back** (stamping monotonic 8-bit layer
+  ///    IDs `255 -> 1` so occluded lower layers skip `slug_text.frag`'s 16-band
+  ///    curve loops).
+  /// 2. Non-opaque layers **back-to-front** (testing against the highest
+  ///    allowed stencil ID below overlying opaque layers for exact occlusion
+  ///    and `srcOver` compositing).
   final List<SlugSubPassPlan> subPasses;
 
   /// Whether any sub-pass uses hardware stencil testing or stamping.
@@ -230,12 +239,11 @@ final class SlugRenderPlan {
     ];
 
     final opaquePasses = <SlugSubPassPlan>[];
-    final higherOpaqueMasks = List<int>.filled(layers.length, 0);
+    final higherOpaqueCounts = List<int>.filled(layers.length, 0);
     final castShadows = List<ResolvedCylinderFold?>.filled(layers.length, null);
     final castShadowSides = List<SlugSpreadSide>.filled(layers.length, .none);
 
-    var occludingMask = 0;
-    var nextStencilBit = 0;
+    var opaqueLayerCount = 0;
     ResolvedCylinderFold? activeOverlyingFold;
     var activeOverlyingSide = SlugSpreadSide.none;
 
@@ -252,13 +260,13 @@ final class SlugRenderPlan {
     }
 
     // Phase 1: Walk top-to-bottom to emit opaque stenciled layers front-to-back
-    // and record higher-layer occluding masks + overlying cast shadows for all
+    // and record higher-layer opaque counts + overlying cast shadows for all
     // layers below.
     for (var i = layers.length - 1; i >= 0; i--) {
       final layer = layers[i];
       final rect = rects[i];
       final ownFold = ownFolds[i];
-      higherOpaqueMasks[i] = occludingMask;
+      higherOpaqueCounts[i] = opaqueLayerCount;
       castShadows[i] = activeOverlyingFold;
       castShadowSides[i] = activeOverlyingSide;
 
@@ -289,12 +297,10 @@ final class SlugRenderPlan {
             : rawFlapColor;
 
         if (flapSheetColor != null && flapSheetColor.a >= 0.999) {
-          final (sheetSt, inkSt, newMask, newBit) = _allocateOpaqueStencil(
-            occludingMask: occludingMask,
-            nextBit: nextStencilBit,
+          final (sheetSt, inkSt, nextCount) = _allocateOpaqueStencil(
+            opaqueLayerCount,
           );
-          occludingMask = newMask;
-          nextStencilBit = newBit;
+          opaqueLayerCount = nextCount;
 
           final SlugParagraphLayout? flapLayout;
           final ui.Color flapInkColor;
@@ -363,12 +369,10 @@ final class SlugRenderPlan {
         // 1b. Foreground Front Face (s <= 0.5 * PI * R) — occluded by flap.
         final frontSheetColor = layer.sheetColor;
         if (frontSheetColor != null && frontSheetColor.a >= 0.999) {
-          final (sheetSt, inkSt, newMask, newBit) = _allocateOpaqueStencil(
-            occludingMask: occludingMask,
-            nextBit: nextStencilBit,
+          final (sheetSt, inkSt, nextCount) = _allocateOpaqueStencil(
+            opaqueLayerCount,
           );
-          occludingMask = newMask;
-          nextStencilBit = newBit;
+          opaqueLayerCount = nextCount;
 
           opaquePasses.add(
             SlugSubPassPlan(
@@ -404,14 +408,7 @@ final class SlugRenderPlan {
         } else if (layer.layout != null || frontDecors[i].isNotEmpty) {
           // Opaque backSheetColor only (no opaque front sheet): still draw
           // front ink occluded by the overturned flap.
-          final inkSt = occludingMask == 0
-              ? SlugStencilState.disabled
-              : SlugStencilState(
-                  mode: .rejectHigherOpaque,
-                  reference: 0,
-                  readMask: occludingMask,
-                  writeMask: 0,
-                );
+          final inkSt = _rejectHigherOpaqueStencil(opaqueLayerCount);
           opaquePasses.add(
             SlugSubPassPlan(
               deformer: cyl,
@@ -451,12 +448,10 @@ final class SlugRenderPlan {
         // Non-curling opaque sheet (flat, planar3D, curvedPanel, wave, or
         // inactive cylinderFold with progress == 0).
         final sheetColor = layer.sheetColor ?? layer.backSheetColor!;
-        final (sheetSt, inkSt, newMask, newBit) = _allocateOpaqueStencil(
-          occludingMask: occludingMask,
-          nextBit: nextStencilBit,
+        final (sheetSt, inkSt, nextCount) = _allocateOpaqueStencil(
+          opaqueLayerCount,
         );
-        occludingMask = newMask;
-        nextStencilBit = newBit;
+        opaqueLayerCount = nextCount;
 
         final isOppositeSpreadHalf =
             activeOverlyingFold != null &&
@@ -500,8 +495,9 @@ final class SlugRenderPlan {
     }
 
     // Phase 2: Walk bottom-to-top for non-opaque layers (transparent text or
-    // translucent glass sheets), testing against higherOpaqueMasks[i] so
-    // overlying opaque sheets still hardware-cull them cleanly.
+    // translucent glass sheets), testing against higherOpaqueCounts[i] so
+    // overlying opaque sheets still hardware-cull them cleanly while allowing
+    // draws over lower opaque sheets and background pixels.
     final nonOpaquePasses = <SlugSubPassPlan>[];
     for (var i = 0; i < layers.length; i++) {
       final layer = layers[i];
@@ -510,17 +506,10 @@ final class SlugRenderPlan {
       }
       final rect = rects[i];
       final ownFold = ownFolds[i];
-      final higherMask = higherOpaqueMasks[i];
+      final higherCount = higherOpaqueCounts[i];
       final (spineX, invSpineBand, gutterStrength) = resolveSpread(layer, rect);
       final grain = layer.paperGrainIntensity.clamp(0.0, 1.0);
-      final st = higherMask == 0
-          ? SlugStencilState.disabled
-          : SlugStencilState(
-              mode: .rejectHigherOpaque,
-              reference: 0,
-              readMask: higherMask,
-              writeMask: 0,
-            );
+      final st = _rejectHigherOpaqueStencil(higherCount);
 
       if (layer.deformer case final SlugCylinderFoldDeformer cyl
           when ownFold != null && ownFold.isActive) {
@@ -664,7 +653,7 @@ final class SlugRenderPlan {
     final allPasses = [...opaquePasses, ...nonOpaquePasses];
     return SlugRenderPlan(
       subPasses: allPasses,
-      usesStencil: occludingMask != 0,
+      usesStencil: opaqueLayerCount > 0,
     );
   }
 
@@ -731,34 +720,50 @@ final class SlugRenderPlan {
   static (
     SlugStencilState sheetStencil,
     SlugStencilState inkStencil,
-    int nextOccludingMask,
-    int nextBit,
+    int nextOpaqueCount,
   )
-  _allocateOpaqueStencil({required int occludingMask, required int nextBit}) {
-    if (nextBit < 8) {
-      final bit = 1 << nextBit;
+  _allocateOpaqueStencil(int allocatedCount) {
+    if (allocatedCount < maxOpaqueStencilLayers) {
+      final id = maxOpaqueStencilLayers - allocatedCount;
       final sheetStencil = SlugStencilState(
         mode: .stampOpaqueSheet,
-        reference: bit,
-        readMask: occludingMask,
-        writeMask: bit,
+        reference: id,
+        readMask: 0xFF,
+        writeMask: 0xFF,
       );
       final inkStencil = SlugStencilState(
-        mode: .matchSheetBit,
-        reference: bit,
-        readMask: occludingMask | bit,
-        writeMask: 0,
+        mode: .matchSheetId,
+        reference: id,
+        readMask: 0xFF,
+        writeMask: 0x00,
       );
-      return (sheetStencil, inkStencil, occludingMask | bit, nextBit + 1);
+      return (sheetStencil, inkStencil, allocatedCount + 1);
     }
 
-    // Beyond 8 opaque stencil bits: reject pixels occluded by the top 8 sheets.
-    final fallback = SlugStencilState(
+    // Beyond 255 opaque sheets: reject pixels covered by all top 255 sheets
+    // (`0 >= stencil`, which passes only where `stencil == 0`).
+    const fallback = SlugStencilState(
       mode: .rejectHigherOpaque,
       reference: 0,
-      readMask: occludingMask,
-      writeMask: 0,
+      readMask: 0xFF,
+      writeMask: 0x00,
     );
-    return (fallback, fallback, occludingMask, nextBit);
+    return (fallback, fallback, allocatedCount);
+  }
+
+  static SlugStencilState _rejectHigherOpaqueStencil(int higherOpaqueCount) {
+    if (higherOpaqueCount <= 0) {
+      return SlugStencilState.disabled;
+    }
+    final maxAllowedId = (maxOpaqueStencilLayers - higherOpaqueCount).clamp(
+      0,
+      maxOpaqueStencilLayers,
+    );
+    return SlugStencilState(
+      mode: .rejectHigherOpaque,
+      reference: maxAllowedId,
+      readMask: 0xFF,
+      writeMask: 0x00,
+    );
   }
 }

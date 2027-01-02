@@ -156,9 +156,10 @@ final class SlugEngine {
   /// Renders an ordered back-to-front stack of [SlugLayer] surfaces in a single
   /// front-to-back stenciled GPU render pass.
   ///
-  /// Opaque sheets (`SlugLayer.sheetColor` with full alpha) stamp disjoint
-  /// hardware stencil bits from topmost to bottommost so occluded background
-  /// pixels never execute `slug_text.frag`'s 16-band curve loops.
+  /// Opaque sheets (`SlugLayer.sheetColor` with full alpha) stamp monotonic
+  /// 8-bit hardware stencil layer IDs (`255 -> 1`) from topmost to bottommost
+  /// so occluded background pixels never execute `slug_text.frag`'s 16-band
+  /// curve loops (supporting up to 255 mutually occluding opaque layers).
   ///
   /// When [isolateOutput] is `true`, renders into a dedicated texture that
   /// never aliases the shared 4-slot color ring; callers should release the

@@ -231,8 +231,8 @@ void main() {
   });
 
   group('Step 3 Render Plan & Front-to-Back Stencil Ordering', () {
-    test('orders opaque cylinderFold flap -> front -> background with disjoint '
-        'stencil masks and cast drop-shadow propagation', () {
+    test('orders opaque cylinderFold flap -> front -> background with '
+        'monotonic 8-bit stencil IDs and cast drop-shadow propagation', () {
       const size = ui.Size(600, 400);
       const pageRect = ui.Rect.fromLTWH(40, 20, 520, 360);
       final plan = SlugRenderPlan.build(
@@ -259,39 +259,44 @@ void main() {
       expect(plan.usesStencil, isTrue);
       expect(plan.subPasses, hasLength(3));
 
-      // Sub-pass 0: Overturned flap (bit 0x01, readMask 0x00).
+      // Sub-pass 0: Overturned flap (topmost ID 255).
       final flap = plan.subPasses[0];
       expect(flap.layerMode, equals(2.0));
       expect(flap.curlActive, equals(1.0));
       expect(flap.sheetStencil.mode, equals(SlugStencilMode.stampOpaqueSheet));
-      expect(flap.sheetStencil.reference, equals(0x01));
-      expect(flap.sheetStencil.readMask, equals(0x00));
-      expect(flap.sheetStencil.writeMask, equals(0x01));
-      expect(flap.inkStencil.mode, equals(SlugStencilMode.matchSheetBit));
-      expect(flap.inkStencil.reference, equals(0x01));
-      expect(flap.inkStencil.readMask, equals(0x01));
+      expect(flap.sheetStencil.reference, equals(255));
+      expect(flap.sheetStencil.readMask, equals(0xFF));
+      expect(flap.sheetStencil.writeMask, equals(0xFF));
+      expect(flap.inkStencil.mode, equals(SlugStencilMode.matchSheetId));
+      expect(flap.inkStencil.reference, equals(255));
+      expect(flap.inkStencil.readMask, equals(0xFF));
 
-      // Sub-pass 1: Curling front face (bit 0x02, rejects 0x01).
+      // Sub-pass 1: Curling front face (ID 254, occluded by ID 255).
       final front = plan.subPasses[1];
       expect(front.layerMode, equals(1.0));
       expect(front.curlActive, equals(1.0));
-      expect(front.sheetStencil.reference, equals(0x02));
-      expect(front.sheetStencil.readMask, equals(0x01));
-      expect(front.sheetStencil.writeMask, equals(0x02));
-      expect(front.inkStencil.reference, equals(0x02));
-      expect(front.inkStencil.readMask, equals(0x03));
+      expect(front.sheetStencil.mode, equals(SlugStencilMode.stampOpaqueSheet));
+      expect(front.sheetStencil.reference, equals(254));
+      expect(front.sheetStencil.readMask, equals(0xFF));
+      expect(front.sheetStencil.writeMask, equals(0xFF));
+      expect(front.inkStencil.mode, equals(SlugStencilMode.matchSheetId));
+      expect(front.inkStencil.reference, equals(254));
+      expect(front.inkStencil.readMask, equals(0xFF));
 
-      // Sub-pass 2: Flat background page (bit 0x04, rejects 0x03, receives drop shadow).
+      // Sub-pass 2: Flat background page (ID 253, occluded by 255 & 254,
+      // receives cast drop shadow).
       final bg = plan.subPasses[2];
       expect(bg.layerMode, equals(0.0));
       expect(bg.curlActive, equals(0.0));
       expect(bg.curlShadow, isNotNull);
       expect(bg.curlShadow!.isActive, isTrue);
-      expect(bg.sheetStencil.reference, equals(0x04));
-      expect(bg.sheetStencil.readMask, equals(0x03));
-      expect(bg.sheetStencil.writeMask, equals(0x04));
-      expect(bg.inkStencil.reference, equals(0x04));
-      expect(bg.inkStencil.readMask, equals(0x07));
+      expect(bg.sheetStencil.mode, equals(SlugStencilMode.stampOpaqueSheet));
+      expect(bg.sheetStencil.reference, equals(253));
+      expect(bg.sheetStencil.readMask, equals(0xFF));
+      expect(bg.sheetStencil.writeMask, equals(0xFF));
+      expect(bg.inkStencil.mode, equals(SlugStencilMode.matchSheetId));
+      expect(bg.inkStencil.reference, equals(253));
+      expect(bg.inkStencil.readMask, equals(0xFF));
     });
 
     test('culls overturned ink on single-sided stickerPeel while preserving '
