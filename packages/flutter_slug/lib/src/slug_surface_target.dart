@@ -298,31 +298,61 @@ abstract class SlugSurfacePaintDelegate {
 /// paint time without layout/paint feedback loops.
 final class SlugSurfacePaintBox extends LeafRenderObjectWidget {
   /// Creates a Slug GPU paint surface.
-  const SlugSurfacePaintBox({required this.delegate, super.key});
+  ///
+  /// When [expandToBoundedConstraints] is `true`, each bounded constraint axis
+  /// expands to `constraints.maxWidth` / `constraints.maxHeight` while any
+  /// unbounded axis falls back to [fallbackSize] (or the constraint minimum),
+  /// never producing an infinite size.
+  const SlugSurfacePaintBox({
+    required this.delegate,
+    this.expandToBoundedConstraints = false,
+    this.fallbackSize = ui.Size.zero,
+    super.key,
+  });
 
   /// Delegate executing GPU rendering and retained-cache blitting.
   final SlugSurfacePaintDelegate delegate;
 
+  /// Whether bounded constraint axes expand to fill available space by default.
+  final bool expandToBoundedConstraints;
+
+  /// Finite content-derived fallback size used along unbounded constraint axes.
+  final ui.Size fallbackSize;
+
   @override
   RenderSlugSurfacePaintBox createRenderObject(BuildContext context) =>
-      RenderSlugSurfacePaintBox(delegate: delegate);
+      RenderSlugSurfacePaintBox(
+        delegate: delegate,
+        expandToBoundedConstraints: expandToBoundedConstraints,
+        fallbackSize: fallbackSize,
+      );
 
   @override
   void updateRenderObject(
     BuildContext context,
     covariant RenderSlugSurfacePaintBox renderObject,
   ) {
-    renderObject.delegate = delegate;
+    renderObject
+      ..delegate = delegate
+      ..expandToBoundedConstraints = expandToBoundedConstraints
+      ..fallbackSize = fallbackSize;
   }
 }
 
 /// Render object backing [SlugSurfacePaintBox].
 final class RenderSlugSurfacePaintBox extends RenderBox {
   /// Creates a Slug GPU paint render box.
-  RenderSlugSurfacePaintBox({required SlugSurfacePaintDelegate delegate})
-    : _delegate = delegate;
+  RenderSlugSurfacePaintBox({
+    required SlugSurfacePaintDelegate delegate,
+    bool expandToBoundedConstraints = false,
+    ui.Size fallbackSize = ui.Size.zero,
+  }) : _delegate = delegate,
+       _expandToBoundedConstraints = expandToBoundedConstraints,
+       _fallbackSize = fallbackSize;
 
   SlugSurfacePaintDelegate _delegate;
+  bool _expandToBoundedConstraints;
+  ui.Size _fallbackSize;
 
   set delegate(SlugSurfacePaintDelegate next) {
     if (identical(_delegate, next)) return;
@@ -333,24 +363,68 @@ final class RenderSlugSurfacePaintBox extends RenderBox {
     }
   }
 
+  set expandToBoundedConstraints(bool value) {
+    if (_expandToBoundedConstraints == value) return;
+    _expandToBoundedConstraints = value;
+    markNeedsLayout();
+  }
+
+  set fallbackSize(ui.Size value) {
+    if (_fallbackSize == value) return;
+    _fallbackSize = value;
+    if (_expandToBoundedConstraints) {
+      markNeedsLayout();
+    }
+  }
+
   @override
   bool hitTestSelf(ui.Offset position) => true;
 
   @override
-  double computeMinIntrinsicWidth(double height) => 0.0;
+  double computeMinIntrinsicWidth(double height) =>
+      _fallbackSize.width.isFinite && _fallbackSize.width > 0.0
+      ? _fallbackSize.width
+      : 0.0;
 
   @override
-  double computeMaxIntrinsicWidth(double height) => 0.0;
+  double computeMaxIntrinsicWidth(double height) =>
+      computeMinIntrinsicWidth(height);
 
   @override
-  double computeMinIntrinsicHeight(double width) => 0.0;
+  double computeMinIntrinsicHeight(double width) =>
+      _fallbackSize.height.isFinite && _fallbackSize.height > 0.0
+      ? _fallbackSize.height
+      : 0.0;
 
   @override
-  double computeMaxIntrinsicHeight(double width) => 0.0;
+  double computeMaxIntrinsicHeight(double width) =>
+      computeMinIntrinsicHeight(width);
 
   @override
-  ui.Size computeDryLayout(covariant BoxConstraints constraints) =>
-      constraints.constrain(ui.Size.zero);
+  ui.Size computeDryLayout(covariant BoxConstraints constraints) {
+    if (!_expandToBoundedConstraints) {
+      return constraints.constrain(ui.Size.zero);
+    }
+    final fallbackW = _fallbackSize.width.isFinite && _fallbackSize.width > 0.0
+        ? _fallbackSize.width
+        : 0.0;
+    final fallbackH =
+        _fallbackSize.height.isFinite && _fallbackSize.height > 0.0
+        ? _fallbackSize.height
+        : 0.0;
+    final targetW = constraints.hasBoundedWidth
+        ? constraints.maxWidth
+        : (fallbackW > 0.0 ? fallbackW : constraints.minWidth);
+    final targetH = constraints.hasBoundedHeight
+        ? constraints.maxHeight
+        : (fallbackH > 0.0 ? fallbackH : constraints.minHeight);
+    return constraints.constrain(
+      ui.Size(
+        targetW.isFinite ? targetW : 0.0,
+        targetH.isFinite ? targetH : 0.0,
+      ),
+    );
+  }
 
   @override
   void performLayout() {

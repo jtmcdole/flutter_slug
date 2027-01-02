@@ -12,6 +12,8 @@ workspace:
   - packages/flutter_slug
   - apps/gallery_bench
   - apps/maltese_reader
+  - examples/visor_hud
+  - examples/card_hand
 
 dev_dependencies:
   lints: ^6.0.0
@@ -36,8 +38,8 @@ melos:
         {new_package_versions}
   scripts:
     format:check:
-      run: dart format --output=none --set-exit-if-changed packages apps
-      description: Verify Dart formatting across packages and apps.
+      run: dart format --output=none --set-exit-if-changed packages apps examples
+      description: Verify Dart formatting across packages, apps, and examples.
 
     analyze:
       run: dart analyze
@@ -110,27 +112,53 @@ melos:
           - gallery_bench
           - maltese_reader
 
+    test:examples:cpu:
+      description: Run CPU widget tests across workspace examples.
+      exec:
+        concurrency: 1
+        command: flutter test
+        failFast: true
+      packageFilters:
+        scope:
+          - visor_hud
+          - card_hand
+
+    test:examples:gpu:
+      description: Run Impeller flutter_gpu tests across workspace examples.
+      exec:
+        concurrency: 1
+        command: flutter test --enable-impeller --enable-flutter-gpu
+        failFast: true
+      packageFilters:
+        scope:
+          - visor_hud
+          - card_hand
+
     test:ci:
-      description: Run fast CI unit suites across packages and apps (excludes local-gpu).
+      description: Run fast CI unit suites across packages, apps, and examples (excludes local-gpu).
       steps:
         - test:slug_font:vm
         - test:flutter_slug:ci
         - test:apps:cpu
+        - test:examples:cpu
 
     test:gpu:
-      description: Run full hardware Impeller GPU suites (goldens, soak, 1080p perf gates, and app GPU tests).
+      description: Run full hardware Impeller GPU suites (goldens, soak, 1080p perf gates, and app/example GPU tests).
       steps:
         - test:flutter_slug:gpu
         - test:apps:gpu
+        - test:examples:gpu
 
     test:
-      description: Run unit, Wasm, and full hardware Impeller GPU tests across packages and apps.
+      description: Run unit, Wasm, and full hardware Impeller GPU tests across packages, apps, and examples.
       steps:
         - test:slug_font:vm
         - test:slug_font:wasm
         - test:flutter_slug:gpu
         - test:apps:cpu
         - test:apps:gpu
+        - test:examples:cpu
+        - test:examples:gpu
 
     publish:dry-run:
       run: dart run melos publish --no-private --dry-run

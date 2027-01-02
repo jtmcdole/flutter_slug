@@ -1,0 +1,22 @@
+name: codelab_steps
+description: 4-step interactive flutter_slug codelab runnable in DartPad and Flutter Web.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+  flutter: '>=3.40.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_slug: ^0.1.0
+  http: ^1.2.2
+  slug_font: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

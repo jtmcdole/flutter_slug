@@ -61,3 +61,76 @@ jobs:
         if: matrix.target == 'web_wasm'
         working-directory: apps/${{ matrix.app }}
         run: flutter build web --wasm
+
+  examples:
+    name: examples (smoke & web_wasm)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+
+      - name: Resolve Dart Pub Workspace dependencies
+        run: flutter pub get
+
+      - name: Cache native hooks_runner build outputs
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .dart_tool/hooks_runner
+          key: hooks-runner-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'packages/flutter_slug/shaders/**', 'packages/flutter_slug/hook/**', 'packages/flutter_slug/flutter_slug.shaderbundle.json') }}
+          restore-keys: |
+            hooks-runner-${{ runner.os }}-
+
+      - name: Run CPU smoke tests (examples/visor_hud)
+        working-directory: examples/visor_hud
+        run: flutter test
+
+      - name: Run CPU smoke tests (examples/card_hand)
+        working-directory: examples/card_hand
+        run: flutter test
+
+      - name: Build Web Wasm bundle (examples/visor_hud)
+        working-directory: examples/visor_hud
+        run: flutter build web --wasm
+
+      - name: Build Web Wasm bundle (examples/card_hand)
+        working-directory: examples/card_hand
+        run: flutter build web --wasm
+
+      - name: Test, build Web Wasm & verify DartPad archive (examples/codelab_steps)
+        run: |
+          trap 'rm -f examples/codelab_steps/pubspec_overrides.yaml examples/codelab_steps/pubspec.lock /tmp/codelab_steps.tar.gz' EXIT
+          cat <<'EOF' > examples/codelab_steps/pubspec_overrides.yaml
+          dependency_overrides:
+            flutter_slug:
+              path: ../../packages/flutter_slug
+            slug_font:
+              path: ../../packages/slug_font
+          EOF
+          (
+            cd examples/codelab_steps
+            flutter pub get
+            flutter test
+            flutter build web --wasm
+          )
+          tar -czf /tmp/codelab_steps.tar.gz -C examples/codelab_steps \
+            pubspec.yaml analysis_options.yaml README.md lib
+          entries="$(tar -tzf /tmp/codelab_steps.tar.gz)"
+          echo "$entries"
+          echo "$entries" | grep -qx 'pubspec.yaml'
+          echo "$entries" | grep -qx 'lib/main.dart'
+          if echo "$entries" | grep -Eq '(pubspec_overrides\.yaml|pubspec\.lock|^\.?/?.dart_tool|^\.?/?build|^\.?/?web|^\.?/?test)'; then
+            echo "::error::Unexpected files packaged into codelab_steps.tar.gz"
+            exit 1
+          fi

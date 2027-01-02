@@ -3,7 +3,7 @@
 .packages
 build/
 coverage/
-doc/api/
+**/doc/api/
 *.iml
 *.ipr
 *.iws
@@ -21,3 +21,7 @@ Thumbs.db
 
 # idiot tax
 staged*.diff
+
+# Standalone DartPad codelab local monorepo overrides & lockfile
+examples/codelab_steps/pubspec_overrides.yaml
+examples/codelab_steps/pubspec.lock
