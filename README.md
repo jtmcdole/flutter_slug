@@ -19,6 +19,12 @@ flowchart LR
   Engine --> Telemetry["SlugTelemetryController & Perfetto Timeline Spans"]
 ```
 
+## Architecture & Developer Guides
+
+- **[Mental Model: Most of the Time, Nothing Is Running](docs/MENTAL_MODEL.md)** — How `slug_font` (CPU) and `flutter_slug` (GPU) split work, `autoRetained` 0-draw sleep vs. live offscreen vector passes, orthogonal objects (`SlugTextStyle`, `SlugDeformer`, `SlugGlyphMotionModifier`, `SlugCamera`), ecosystem diagrams, and execution sequence flows.
+- **[Codelab: Plain GPU Text to 3D Stenciled Scenes & Pre-Warmed HUDs](docs/CODELAB_FLUTTER_SLUG.md)** — 4-stage Flutter progression, Web & DartPad `harfbuzz.wasm` resolution notes, and a boot-time pre-warmed `core_bus` in-game HUD blueprint.
+- **[API Architecture, Standalone `slug_font` Recipes & UML Index](docs/API_ARCHITECTURE.md)** — Pure-Dart standalone recipes (offline atlas baking, 4-bit e-ink/ESP32 framebuffers, vector outlines, pure-Dart `GDEF` carets), subsystem UML class diagrams, source index tables, hardware invariants, and roadmap issues.
+
 ## Workspace Packages
 
 | Package | Role | Key Dependencies |
@@ -102,7 +108,7 @@ SlugText(
 
 ### 3. Compose Multi-Layer Stenciled Page Turns with `SlugScene`
 
-`SlugScene` composites ordered back-to-front `SlugLayer` stacks in a single hardware-stenciled pass. Opaque sheets write disjoint stencil bits from front to back so occluded pixels skip fragment curve evaluation.
+`SlugScene` composites ordered back-to-front `SlugLayer` stacks in a single hardware-stenciled pass. Opaque sheets stamp monotonic 8-bit stencil layer IDs (`255 -> 1`) from front to back (supporting up to 255 mutually occluding sheets) so occluded pixels skip fragment curve evaluation.
 
 ```dart
 SlugScene(

@@ -81,3 +81,9 @@ dart test -p chrome --compiler dart2wasm
 ```
 
 The Chrome Wasm test suite includes live hybrid-channel parity checks. It verifies identical glyph IDs, clusters, advances, quadratic Bezier curves, color layers, and `SlugCpuEvaluator` coverage grids across HarfBuzz FFI and `harfbuzz.wasm`.
+
+## Developer Guides
+
+- [Mental Model: Most of the Time, Nothing Is Running](https://github.com/jtmcdole/flutter_slug/blob/main/docs/MENTAL_MODEL.md)
+- [Codelab: Plain GPU Text to 3D Stenciled Scenes & Pre-Warmed HUDs](https://github.com/jtmcdole/flutter_slug/blob/main/docs/CODELAB_FLUTTER_SLUG.md)
+- [API Architecture, Standalone `slug_font` Recipes & UML Index](https://github.com/jtmcdole/flutter_slug/blob/main/docs/API_ARCHITECTURE.md)
