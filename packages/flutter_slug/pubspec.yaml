@@ -2,7 +2,7 @@ name: flutter_slug
 description: >-
   Pure-GPU vector typography engine for Flutter using Lengyel's Slug algorithm
   over flutter_gpu (Impeller) and zero-PlatformView WebGL2 OffscreenCanvas.
-version: 0.1.1
+version: 0.1.2
 repository: https://github.com/jtmcdole/flutter_slug/tree/main/packages/flutter_slug
 issue_tracker: https://github.com/jtmcdole/flutter_slug/issues
 resolution: workspace
@@ -35,7 +35,7 @@ dependencies:
   flutter_gpu_shaders: ^0.5.3
   hooks: ^2.2.0
   meta: ^1.16.0
-  slug_font: ^0.1.1
+  slug_font: ^0.1.2
   vector_math: ^2.1.4
   web: ^1.1.0
 
