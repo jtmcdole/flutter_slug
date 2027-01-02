@@ -128,3 +128,9 @@ flutter test --enable-impeller --enable-flutter-gpu
 ```
 
 On Linux CI without a hardware GPU, set `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` and run under `xvfb-run -a`. Switch `SlugTuning.debugOverlay` at runtime to inspect quad edges (`.wireframe`), curve loop counts (`.bandHeatmap`), additive touch counts (`.overdraw`), or live-vector versus retained-cache regions (`.cacheStatus`).
+
+## Developer Guides
+
+- [Mental Model: Most of the Time, Nothing Is Running](https://github.com/jtmcdole/flutter_slug/blob/main/docs/MENTAL_MODEL.md)
+- [Codelab: Plain GPU Text to 3D Stenciled Scenes & Pre-Warmed HUDs](https://github.com/jtmcdole/flutter_slug/blob/main/docs/CODELAB_FLUTTER_SLUG.md)
+- [API Architecture, Standalone `slug_font` Recipes & UML Index](https://github.com/jtmcdole/flutter_slug/blob/main/docs/API_ARCHITECTURE.md)
