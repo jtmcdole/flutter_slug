@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_bus/core_bus.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_slug/flutter_slug.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
 import 'package:slug_test_fonts/slug_test_fonts.dart';
 
@@ -64,6 +65,8 @@ final class _VisorHudScreenState extends State<VisorHudScreen>
   SlugFontFace? _firaFace;
   SlugFontFace? _emojiFace;
   HudSlugDirector? _director;
+  Object? _gpuError;
+  Object? _loadError;
 
   bool _autoFire = false;
   int _ammo = 120;
@@ -82,54 +85,66 @@ final class _VisorHudScreenState extends State<VisorHudScreen>
 
   Future<void> _initialize() async {
     SlugEngine? engine;
+    Object? gpuError;
     try {
       engine = await SlugEngine.create(tuning: _hudTuning);
-    } on Object {
-      engine = null;
+    } on Object catch (error, stackTrace) {
+      gpuError = error;
+      debugPrint('[visor_hud] SlugEngine.create failed: $error\n$stackTrace');
     }
-    final firaData = await rootBundle.load(
-      SlugTestFonts.assetPath(SlugTestFonts.firaCode),
-    );
-    final emojiData = await rootBundle.load(
-      SlugTestFonts.assetPath(SlugTestFonts.notoColrV1),
-    );
-    final fira = await SlugFontFace.loadFromBytes(
-      firaData.buffer.asUint8List(
-        firaData.offsetInBytes,
-        firaData.lengthInBytes,
-      ),
-    );
-    final emoji = await SlugFontFace.loadFromBytes(
-      emojiData.buffer.asUint8List(
-        emojiData.offsetInBytes,
-        emojiData.lengthInBytes,
-      ),
-    );
 
-    if (!mounted) {
+    try {
+      final firaData = await rootBundle.load(
+        SlugTestFonts.assetPath(SlugTestFonts.firaCode),
+      );
+      final emojiData = await rootBundle.load(
+        SlugTestFonts.assetPath(SlugTestFonts.notoColrV1),
+      );
+      final fira = await SlugFontFace.loadFromBytes(
+        firaData.buffer.asUint8List(
+          firaData.offsetInBytes,
+          firaData.lengthInBytes,
+        ),
+      );
+      final emoji = await SlugFontFace.loadFromBytes(
+        emojiData.buffer.asUint8List(
+          emojiData.offsetInBytes,
+          emojiData.lengthInBytes,
+        ),
+      );
+
+      if (!mounted) {
+        engine?.dispose();
+        fira.dispose();
+        emoji.dispose();
+        return;
+      }
+
+      // Seed replay before director mounts to verify instant hydration.
+      visorStateEvent.post(
+        _bus,
+        VisorTelemetry(ammo: _ammo, shieldPct: _shieldPct, wave: _wave),
+      );
+      final director = HudSlugDirector(
+        bus: _bus,
+        engine: engine,
+        hudChain: SlugFontChain(primary: fira, fallbacks: [emoji]),
+      );
+
+      setState(() {
+        _engine = engine;
+        _gpuError = gpuError;
+        _firaFace = fira;
+        _emojiFace = emoji;
+        _director = director;
+      });
+    } on Object catch (error, stackTrace) {
       engine?.dispose();
-      fira.dispose();
-      emoji.dispose();
-      return;
+      debugPrint('[visor_hud] Initialization failed: $error\n$stackTrace');
+      if (mounted) {
+        setState(() => _loadError = error);
+      }
     }
-
-    // Seed replay(limit: 1) before director mounts to verify instant hydration.
-    visorStateEvent.post(
-      _bus,
-      VisorTelemetry(ammo: _ammo, shieldPct: _shieldPct, wave: _wave),
-    );
-    final director = HudSlugDirector(
-      bus: _bus,
-      engine: engine,
-      hudChain: SlugFontChain(primary: fira, fallbacks: [emoji]),
-    );
-
-    setState(() {
-      _engine = engine;
-      _firaFace = fira;
-      _emojiFace = emoji;
-      _director = director;
-    });
   }
 
   void _onTick(Duration elapsed) {
@@ -186,6 +201,21 @@ final class _VisorHudScreenState extends State<VisorHudScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_loadError case final err?) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Text(
+              'Failed to initialize visor_hud: $err',
+              key: const Key('visor_error_text'),
+              style: const TextStyle(color: Color(0xFFFCA5A5)),
+            ),
+          ),
+        ),
+      );
+    }
+
     final engine = _engine;
     final director = _director;
     if (director == null) {
@@ -204,17 +234,32 @@ final class _VisorHudScreenState extends State<VisorHudScreen>
                 key: const Key('visor_stage_tap'),
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (d) => _fireBurst(d.localPosition),
-                child: AnimatedBuilder(
-                  animation: director,
-                  builder: (context, _) => engine != null
-                      ? SlugScene(
-                          key: const Key('visor_slug_scene'),
-                          engine: engine,
-                          tuning: _hudTuning,
-                          telemetry: _telemetry,
-                          layers: director.buildLayers(_stageSize),
+                child: SizedBox.expand(
+                  child: engine != null
+                      ? AnimatedBuilder(
+                          animation: director,
+                          builder: (context, _) => SizedBox.expand(
+                            child: SlugScene(
+                              key: const Key('visor_slug_scene'),
+                              engine: engine,
+                              tuning: _hudTuning,
+                              telemetry: _telemetry,
+                              layers: director.buildLayers(_stageSize),
+                            ),
+                          ),
                         )
-                      : const SizedBox.expand(),
+                      : Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24.0),
+                            child: Text(
+                              'SlugEngine unavailable: $_gpuError\n'
+                              'Run with --enable-impeller --enable-flutter-gpu (native) or --wasm (web).',
+                              key: const Key('visor_gpu_notice'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Color(0xFFFCD34D)),
+                            ),
+                          ),
+                        ),
                 ),
               ),
               Positioned(

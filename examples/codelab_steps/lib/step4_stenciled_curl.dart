@@ -1,5 +1,6 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter_slug/flutter_slug.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
 
 import 'font_loader.dart';
@@ -11,10 +12,12 @@ final class Step4StenciledCurl extends StatefulWidget {
     required this.engine,
     required this.fonts,
     required this.telemetry,
+    this.gpuError,
     super.key,
   });
 
   final SlugEngine? engine;
+  final Object? gpuError;
   final CodelabFonts fonts;
   final SlugTelemetryController telemetry;
 
@@ -73,7 +76,7 @@ final class _Step4StenciledCurlState extends State<Step4StenciledCurl> {
     return Padding(
       padding: const EdgeInsets.all(24.0),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             spacing: 16.0,
@@ -117,47 +120,61 @@ final class _Step4StenciledCurlState extends State<Step4StenciledCurl> {
                 final textOffset = pageRect.topLeft + const Offset(30.0, 28.0);
                 return ClipRRect(
                   borderRadius: BorderRadius.circular(14.0),
-                  child: widget.engine != null
-                      ? SlugScene(
-                          key: const Key('step4_slug_scene'),
-                          engine: widget.engine,
-                          backgroundColor: const Color(0xFF1A1714),
-                          camera: SlugCamera(
-                            zoom: _zoom,
-                            center: pageRect.center,
-                          ),
-                          telemetry: widget.telemetry,
-                          layers: [
-                            SlugLayer(
-                              deformer: const SlugDeformer.flat(),
-                              layout: _underPage,
-                              contentOffset: textOffset,
-                              sheetColor: const Color(0xFFFAF6EE),
-                              sheetRect: pageRect,
-                              sheetCornerRadius: 6.0,
-                              paperGrainIntensity: 0.45,
-                              meshCacheKey: 'codelab_under',
+                  child: SizedBox.expand(
+                    child: widget.engine != null
+                        ? SlugScene(
+                            key: const Key('step4_slug_scene'),
+                            engine: widget.engine,
+                            backgroundColor: const Color(0xFF1A1714),
+                            camera: SlugCamera(
+                              zoom: _zoom,
+                              center: pageRect.center,
                             ),
-                            SlugLayer(
-                              deformer: SlugDeformer.pageTurn(
-                                progress: _curl,
-                                radius: 48.0,
-                                tiltDegrees: 12.0,
+                            telemetry: widget.telemetry,
+                            layers: [
+                              SlugLayer(
+                                deformer: const SlugDeformer.flat(),
+                                layout: _underPage,
+                                contentOffset: textOffset,
+                                sheetColor: const Color(0xFFFAF6EE),
+                                sheetRect: pageRect,
+                                sheetCornerRadius: 6.0,
+                                paperGrainIntensity: 0.45,
+                                meshCacheKey: 'codelab_under',
                               ),
-                              layout: _frontPage,
-                              versoLayout: _versoPage,
-                              contentOffset: textOffset,
-                              sheetColor: const Color(0xFFFAF6EE),
-                              backSheetColor: const Color(0xFFF0E7D8),
-                              sheetRect: pageRect,
-                              sheetCornerRadius: 6.0,
-                              paperGrainIntensity: 0.45,
-                              meshCacheKey: 'codelab_front',
-                              versoMeshCacheKey: 'codelab_verso',
+                              SlugLayer(
+                                deformer: SlugDeformer.pageTurn(
+                                  progress: _curl,
+                                  radius: 48.0,
+                                  tiltDegrees: 12.0,
+                                ),
+                                layout: _frontPage,
+                                versoLayout: _versoPage,
+                                contentOffset: textOffset,
+                                sheetColor: const Color(0xFFFAF6EE),
+                                backSheetColor: const Color(0xFFF0E7D8),
+                                sheetRect: pageRect,
+                                sheetCornerRadius: 6.0,
+                                paperGrainIntensity: 0.45,
+                                meshCacheKey: 'codelab_front',
+                                versoMeshCacheKey: 'codelab_verso',
+                              ),
+                            ],
+                          )
+                        : ColoredBox(
+                            color: const Color(0xFF1A1714),
+                            child: Center(
+                              child: Text(
+                                'SlugEngine unavailable: ${widget.gpuError}',
+                                key: const Key('step4_gpu_notice'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Color(0xFFFCD34D),
+                                ),
+                              ),
                             ),
-                          ],
-                        )
-                      : const ColoredBox(color: Color(0xFF1A1714)),
+                          ),
+                  ),
                 );
               },
             ),

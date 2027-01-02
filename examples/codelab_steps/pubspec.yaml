@@ -12,7 +12,6 @@ dependencies:
     sdk: flutter
   flutter_slug: ^0.1.0
   http: ^1.2.2
-  material_ui: ^1.1.0
   slug_font: ^0.1.0
 
 dev_dependencies:

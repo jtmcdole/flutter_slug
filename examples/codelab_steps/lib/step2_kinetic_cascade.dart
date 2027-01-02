@@ -1,7 +1,8 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter_slug/flutter_slug.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'font_loader.dart';
 
@@ -12,10 +13,12 @@ final class Step2KineticCascade extends StatefulWidget {
     required this.engine,
     required this.fonts,
     required this.telemetry,
+    this.gpuError,
     super.key,
   });
 
   final SlugEngine? engine;
+  final Object? gpuError;
   final CodelabFonts fonts;
   final SlugTelemetryController telemetry;
 
@@ -52,7 +55,7 @@ final class _Step2KineticCascadeState extends State<Step2KineticCascade>
     return Padding(
       padding: const EdgeInsets.all(24.0),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
@@ -81,41 +84,47 @@ final class _Step2KineticCascadeState extends State<Step2KineticCascade>
           const SizedBox(height: 24.0),
           Expanded(
             child: Container(
-              width: double.infinity,
               padding: const EdgeInsets.all(24.0),
               decoration: BoxDecoration(
                 color: const Color(0xFF131A26),
                 borderRadius: BorderRadius.circular(14.0),
                 border: Border.all(color: const Color(0xFF273449)),
               ),
-              child: widget.engine != null
-                  ? AnimatedBuilder(
-                      animation: _controller,
-                      builder: (context, _) => SlugText(
-                        'Per-cluster GPU motion 🔥\n'
-                        'Zero vertex buffer rebuilds (meshBuildMs == 0.0)!',
-                        key: const Key('step2_slug_text'),
-                        engine: widget.engine,
-                        telemetry: widget.telemetry,
-                        motion: SlugGlyphMotionModifier.cascade(
-                          progress: _controller.value,
-                          stagger: 0.03,
-                          entryOffset: const Offset(0.0, 22.0),
-                          startScale: 0.72,
+              child: SizedBox.expand(
+                child: widget.engine != null
+                    ? AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, _) => SizedBox.expand(
+                          child: SlugText(
+                            'Per-cluster GPU motion 🔥\n'
+                            'Zero vertex buffer rebuilds (meshBuildMs == 0.0)!',
+                            key: const Key('step2_slug_text'),
+                            engine: widget.engine,
+                            telemetry: widget.telemetry,
+                            motion: SlugGlyphMotionModifier.cascade(
+                              progress: _controller.value,
+                              stagger: 0.03,
+                              entryOffset: const Offset(0.0, 22.0),
+                              startScale: 0.72,
+                            ),
+                            style: SlugTextStyle(
+                              fontChain: widget.fonts.serifChain,
+                              fontSize: 32.0,
+                              lineHeight: 1.45,
+                              color: const Color(0xFFE0F2FE),
+                            ),
+                          ),
                         ),
-                        style: SlugTextStyle(
-                          fontChain: widget.fonts.serifChain,
-                          fontSize: 32.0,
-                          lineHeight: 1.45,
-                          color: const Color(0xFFE0F2FE),
+                      )
+                    : Center(
+                        child: Text(
+                          'SlugEngine unavailable: ${widget.gpuError}',
+                          key: const Key('step2_gpu_notice'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFFFCD34D)),
                         ),
                       ),
-                    )
-                  : const Center(
-                      child: Text(
-                        'Enable Impeller + flutter_gpu for live GPU output',
-                      ),
-                    ),
+              ),
             ),
           ),
         ],

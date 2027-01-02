@@ -1,8 +1,9 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_slug/flutter_slug.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'font_loader.dart';
 import 'step1_plain_text.dart';
@@ -57,6 +58,7 @@ final class _CodelabShellState extends State<_CodelabShell> {
 
   SlugEngine? _engine;
   CodelabFonts? _fonts;
+  Object? _gpuError;
   Object? _loadError;
   int _step = 0;
   bool _postFrameScheduled = false;
@@ -78,13 +80,18 @@ final class _CodelabShellState extends State<_CodelabShell> {
   }
 
   Future<void> _bootstrap() async {
+    SlugEngine? engine;
+    Object? gpuError;
     try {
-      SlugEngine? engine;
-      try {
-        engine = await SlugEngine.create(tuning: .autoRetained);
-      } on Object {
-        engine = null;
-      }
+      engine = await SlugEngine.create(tuning: .autoRetained);
+    } on Object catch (error, stackTrace) {
+      gpuError = error;
+      debugPrint(
+        '[codelab_steps] SlugEngine.create failed: $error\n$stackTrace',
+      );
+    }
+
+    try {
       final fonts = await loadCodelabFonts(fetchBytes: widget.fontLoader);
       if (!mounted) {
         engine?.dispose();
@@ -93,10 +100,13 @@ final class _CodelabShellState extends State<_CodelabShell> {
       }
       setState(() {
         _engine = engine;
+        _gpuError = gpuError;
         _fonts = fonts;
       });
-    } on Object catch (err) {
-      if (mounted) setState(() => _loadError = err);
+    } on Object catch (error, stackTrace) {
+      engine?.dispose();
+      debugPrint('[codelab_steps] Initialization failed: $error\n$stackTrace');
+      if (mounted) setState(() => _loadError = error);
     }
   }
 
@@ -114,7 +124,16 @@ final class _CodelabShellState extends State<_CodelabShell> {
   Widget build(BuildContext context) {
     if (_loadError case final err?) {
       return Scaffold(
-        body: Center(child: Text('Failed to initialize codelab: $err')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Text(
+              'Failed to initialize codelab: $err',
+              key: const Key('codelab_error_text'),
+              style: const TextStyle(color: Color(0xFFFCA5A5)),
+            ),
+          ),
+        ),
       );
     }
     final engine = _engine;
@@ -124,19 +143,27 @@ final class _CodelabShellState extends State<_CodelabShell> {
     }
 
     final body = switch (_step) {
-      0 => Step1PlainText(engine: engine, fonts: fonts, telemetry: _telemetry),
+      0 => Step1PlainText(
+        engine: engine,
+        gpuError: _gpuError,
+        fonts: fonts,
+        telemetry: _telemetry,
+      ),
       1 => Step2KineticCascade(
         engine: engine,
+        gpuError: _gpuError,
         fonts: fonts,
         telemetry: _telemetry,
       ),
       2 => Step3WaveLigatures(
         engine: engine,
+        gpuError: _gpuError,
         fonts: fonts,
         telemetry: _telemetry,
       ),
       _ => Step4StenciledCurl(
         engine: engine,
+        gpuError: _gpuError,
         fonts: fonts,
         telemetry: _telemetry,
       ),
@@ -144,6 +171,7 @@ final class _CodelabShellState extends State<_CodelabShell> {
 
     return Scaffold(
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
             width: double.infinity,

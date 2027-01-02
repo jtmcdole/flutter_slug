@@ -1,9 +1,10 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_slug/flutter_slug.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
 import 'package:slug_test_fonts/slug_test_fonts.dart';
 
@@ -54,6 +55,8 @@ final class _CardHandScreenState extends State<CardHandScreen>
 
   SlugEngine? _engine;
   CardDeckController? _deck;
+  Object? _gpuError;
+  Object? _loadError;
   final List<SlugFontFace> _ownedFaces = [];
 
   int _cardCount = 12;
@@ -82,6 +85,7 @@ final class _CardHandScreenState extends State<CardHandScreen>
 
   Future<void> _initialize() async {
     SlugEngine? engine;
+    Object? gpuError;
     try {
       engine = await SlugEngine.create(
         tuning: const SlugTuning(
@@ -89,41 +93,52 @@ final class _CardHandScreenState extends State<CardHandScreen>
           maxCachedMeshes: 32,
         ),
       );
-    } on Object {
-      engine = null;
+    } on Object catch (error, stackTrace) {
+      gpuError = error;
+      debugPrint('[card_hand] SlugEngine.create failed: $error\n$stackTrace');
     }
-    final serif = await _loadFace(SlugTestFonts.ebGaramond);
-    final serifBold = serif.withVariations(const [
-      SlugFontVariation.weight(700),
-    ]);
-    final code = await _loadFace(SlugTestFonts.firaCode);
-    final colrV1 = await _loadFace(SlugTestFonts.notoColrV1);
-    final colrV0 = await _loadFace(SlugTestFonts.twemojiColrV0);
 
-    if (!mounted) {
-      engine?.dispose();
-      for (final f in [serif, serifBold, code, colrV1, colrV0]) {
-        f.dispose();
+    try {
+      final serif = await _loadFace(SlugTestFonts.ebGaramond);
+      final serifBold = serif.withVariations(const [
+        SlugFontVariation.weight(700),
+      ]);
+      final code = await _loadFace(SlugTestFonts.firaCode);
+      final colrV1 = await _loadFace(SlugTestFonts.notoColrV1);
+      final colrV0 = await _loadFace(SlugTestFonts.twemojiColrV0);
+
+      if (!mounted) {
+        engine?.dispose();
+        for (final f in [serif, serifBold, code, colrV1, colrV0]) {
+          f.dispose();
+        }
+        return;
       }
-      return;
-    }
 
-    final deck = CardDeckController(
-      serifRegular: serif,
-      serifBold: serifBold,
-      codeFace: code,
-      colrV1: colrV1,
-      colrV0: colrV0,
-    );
-    if (engine != null) {
-      deck.prewarmAll(engine);
-    }
+      final deck = CardDeckController(
+        serifRegular: serif,
+        serifBold: serifBold,
+        codeFace: code,
+        colrV1: colrV1,
+        colrV0: colrV0,
+      );
+      if (engine != null) {
+        deck.prewarmAll(engine);
+      }
 
-    _ownedFaces.addAll([serif, serifBold, code, colrV1, colrV0]);
-    setState(() {
-      _engine = engine;
-      _deck = deck;
-    });
+      _ownedFaces.addAll([serif, serifBold, code, colrV1, colrV0]);
+      setState(() {
+        _engine = engine;
+        _gpuError = gpuError;
+        _deck = deck;
+      });
+    } on Object catch (error, stackTrace) {
+      engine?.dispose();
+      debugPrint('[card_hand] Initialization failed: $error\n$stackTrace');
+      if (mounted) {
+        setState(() => _loadError = error);
+      }
+    }
   }
 
   int? get _activeIndex {
@@ -189,6 +204,21 @@ final class _CardHandScreenState extends State<CardHandScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_loadError case final err?) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Text(
+              'Failed to initialize card_hand: $err',
+              key: const Key('card_hand_error_text'),
+              style: const TextStyle(color: Color(0xFFFCA5A5)),
+            ),
+          ),
+        ),
+      );
+    }
+
     final engine = _engine;
     final deck = _deck;
     if (deck == null) {
@@ -203,6 +233,7 @@ final class _CardHandScreenState extends State<CardHandScreen>
 
     return Scaffold(
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(
@@ -284,25 +315,42 @@ final class _CardHandScreenState extends State<CardHandScreen>
                     behavior: HitTestBehavior.opaque,
                     onTapDown: (d) =>
                         _handlePointer(d.localPosition, select: true),
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: _timeSec,
-                      builder: (context, t, _) => engine != null
-                          ? SlugScene(
-                              key: const Key('card_hand_slug_scene'),
-                              engine: engine,
-                              backgroundColor: const Color(0xFF0E1A16),
-                              camera: _cameraForStage(),
-                              tuning: tuning,
-                              telemetry: _telemetry,
-                              layers: deck.buildLayers(
-                                count: _cardCount,
-                                stageSize: _stageSize,
-                                timeSeconds: t,
-                                activeIndex: _activeIndex,
-                                pointerNorm: _pointerNorm,
+                    child: SizedBox.expand(
+                      child: engine != null
+                          ? ValueListenableBuilder<double>(
+                              valueListenable: _timeSec,
+                              builder: (context, t, _) => SizedBox.expand(
+                                child: SlugScene(
+                                  key: const Key('card_hand_slug_scene'),
+                                  engine: engine,
+                                  backgroundColor: const Color(0xFF0E1A16),
+                                  camera: _cameraForStage(),
+                                  tuning: tuning,
+                                  telemetry: _telemetry,
+                                  layers: deck.buildLayers(
+                                    count: _cardCount,
+                                    stageSize: _stageSize,
+                                    timeSeconds: t,
+                                    activeIndex: _activeIndex,
+                                    pointerNorm: _pointerNorm,
+                                  ),
+                                ),
                               ),
                             )
-                          : const ColoredBox(color: Color(0xFF0E1A16)),
+                          : Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24.0),
+                                child: Text(
+                                  'SlugEngine unavailable: $_gpuError\n'
+                                  'Run with --enable-impeller --enable-flutter-gpu (native) or --wasm (web).',
+                                  key: const Key('card_hand_gpu_notice'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Color(0xFFFCD34D),
+                                  ),
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 );

@@ -34,9 +34,9 @@ flowchart LR
 | [packages/slug_test_fonts](packages/slug_test_fonts/README.md) | Internal workspace-only pure-Dart package holding the single canonical copy of all 5 test/showcase `.ttf` fonts and verbatim license texts (`publish_to: none`) | None (zero Flutter SDK) |
 | `apps/gallery_bench` | Four-tab interactive showcase studio and 600-frame Perfetto benchmark runner | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
 | `apps/maltese_reader` | Real-world 253-page *The Maltese Falcon* GPU book reader (1-up/2-up spreads, rapid `PageTurnQueue`, 6x zoom inspector, 600-frame sweep) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
-| `examples/visor_hud` | Focused curved helmet-visor HUD and `core_bus` floating damage swarm (`0` mid-combat atlas uploads) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `core_bus`, `material_ui` |
-| `examples/card_hand` | Fanned 3D Balatro-style opaque card hand (`5..24` cards) showcasing 255-layer monotonic hardware stencil occlusion | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `vector_math`, `material_ui` |
-| [examples/codelab_steps](examples/codelab_steps/README.md) | Standalone 4-step interactive multi-file codelab packaged for DartPad (`?url=`) and Flutter Web | `flutter`, `slug_font`, `flutter_slug`, `http`, `material_ui` |
+| `examples/visor_hud` | Focused curved helmet-visor HUD and `core_bus` floating damage swarm (`0` mid-combat atlas uploads) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `core_bus` |
+| `examples/card_hand` | Fanned 3D Balatro-style opaque card hand (`5..24` cards) showcasing 255-layer monotonic hardware stencil occlusion | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `vector_math` |
+| [examples/codelab_steps](examples/codelab_steps/README.md) | Standalone 4-step interactive multi-file codelab packaged for DartPad (`?url=`) and Flutter Web | `flutter`, `slug_font`, `flutter_slug`, `http` |
 
 ## Quickstart
 

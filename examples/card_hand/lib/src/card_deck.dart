@@ -108,14 +108,16 @@ final class CardDeckController {
     final tiltX = isElevated ? -pointerNorm.dy * 0.22 : 0.10;
     final scale = isElevated ? 1.14 : 1.0;
 
-    return Matrix4.identity()
-      ..translateByDouble(centerX, centerY, 0.0, 1.0)
-      ..setEntry(3, 2, 0.0012)
+    final perspective = Matrix4.identity()..setEntry(3, 2, 0.0012);
+    final local = Matrix4.identity()
       ..rotateZ(rollZ)
       ..rotateY(tiltY)
       ..rotateX(tiltX)
       ..scaleByDouble(scale, scale, 1.0, 1.0)
       ..translateByDouble(-cardWidth * 0.5, -cardHeight * 0.5, 0.0, 1.0);
+    return Matrix4.translationValues(centerX, centerY, 0.0)
+      ..multiply(perspective)
+      ..multiply(local);
   }
 
   /// Builds ordered back-to-front opaque [SlugLayer]s for a single `SlugScene`
