@@ -34,6 +34,9 @@ flowchart LR
 | [packages/slug_test_fonts](packages/slug_test_fonts/README.md) | Internal workspace-only pure-Dart package holding the single canonical copy of all 5 test/showcase `.ttf` fonts and verbatim license texts (`publish_to: none`) | None (zero Flutter SDK) |
 | `apps/gallery_bench` | Four-tab interactive showcase studio and 600-frame Perfetto benchmark runner | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
 | `apps/maltese_reader` | Real-world 253-page *The Maltese Falcon* GPU book reader (1-up/2-up spreads, rapid `PageTurnQueue`, 6x zoom inspector, 600-frame sweep) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `material_ui` |
+| `examples/visor_hud` | Focused curved helmet-visor HUD and `core_bus` floating damage swarm (`0` mid-combat atlas uploads) | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `core_bus`, `material_ui` |
+| `examples/card_hand` | Fanned 3D Balatro-style opaque card hand (`5..24` cards) showcasing 255-layer monotonic hardware stencil occlusion | `flutter`, `slug_font`, `flutter_slug`, `slug_test_fonts`, `vector_math`, `material_ui` |
+| [examples/codelab_steps](examples/codelab_steps/README.md) | Standalone 4-step interactive multi-file codelab packaged for DartPad (`?url=`) and Flutter Web | `flutter`, `slug_font`, `flutter_slug`, `http`, `material_ui` |
 
 ## Quickstart
 
@@ -174,12 +177,16 @@ flutter run -d linux --enable-impeller --enable-flutter-gpu
 flutter run -d chrome --wasm
 ```
 
-### Dual GitHub Pages Deployment
+### GitHub Pages & DartPad Deployment
 
-The helper scripts [tool/build_pages.sh](tool/build_pages.sh) (Linux/macOS) and [tool/build_pages.ps1](tool/build_pages.ps1) (Windows) build both WebAssembly apps into a single `build/pages/` tree:
+The helper scripts [tool/build_pages.sh](tool/build_pages.sh) (Linux/macOS) and [tool/build_pages.ps1](tool/build_pages.ps1) (Windows) build all five WebAssembly targets plus the clean DartPad codelab archive into a single `build/pages/` tree:
 
-- Root (`--base-href "/flutter_slug/"`): `apps/maltese_reader` served at `https://jtmcdole.github.io/flutter_slug/`
-- Studio (`--base-href "/flutter_slug/studio/"`): `apps/gallery_bench` served at `https://jtmcdole.github.io/flutter_slug/studio/`
+- Root (`--base-href "/flutter_slug/"`): `apps/maltese_reader` -> `https://jtmcdole.github.io/flutter_slug/`
+- Studio (`--base-href "/flutter_slug/studio/"`): `apps/gallery_bench` -> `https://jtmcdole.github.io/flutter_slug/studio/`
+- Visor HUD (`--base-href "/flutter_slug/visor/"`): `examples/visor_hud` -> `https://jtmcdole.github.io/flutter_slug/visor/`
+- Card Hand (`--base-href "/flutter_slug/cards/"`): `examples/card_hand` -> `https://jtmcdole.github.io/flutter_slug/cards/`
+- 4-Step Codelab (`--base-href "/flutter_slug/codelab/"`): `examples/codelab_steps` -> `https://jtmcdole.github.io/flutter_slug/codelab/`
+- DartPad Multi-File Archive (`codelab_steps.tar.gz`): `https://dartpad.dev/?url=https://jtmcdole.github.io/flutter_slug/codelab_steps.tar.gz&file=lib/main.dart` *(activates once `slug_font` and `flutter_slug` `0.1.1` publish to `pub.dev`)*
 
 ```bash
 ./tool/build_pages.sh          # Linux / macOS

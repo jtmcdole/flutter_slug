@@ -8,6 +8,7 @@ analyzer:
   exclude:
     - '**/build/**'
     - '**/.dart_tool/**'
+    - 'examples/codelab_steps/**'
 
 linter:
   rules:

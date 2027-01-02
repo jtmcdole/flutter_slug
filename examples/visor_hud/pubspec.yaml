@@ -1,0 +1,29 @@
+name: visor_hud
+description: Pre-warmed curved helmet-visor HUD and core_bus floating damage swarm powered by flutter_slug.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.11.0
+  flutter: '>=3.40.0'
+
+dependencies:
+  core_bus: ^1.0.1
+  flutter:
+    sdk: flutter
+  flutter_slug: ^0.1.0
+  material_ui: ^1.1.0
+  slug_font: ^0.1.0
+  slug_test_fonts: ^0.1.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - packages/slug_test_fonts/fonts/
+    - packages/slug_test_fonts/licenses/

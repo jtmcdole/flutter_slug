@@ -60,10 +60,30 @@ jobs:
           fi
 
       - name: Verify Dart formatting
-        run: dart format --output=none --set-exit-if-changed packages apps
+        run: dart format --output=none --set-exit-if-changed packages apps examples
 
       - name: Run static analysis across workspace
         run: dart analyze
+
+      - name: Verify standalone DartPad manifest & analyze examples/codelab_steps
+        run: |
+          if grep -Eq '^\s*(resolution:|path:)' examples/codelab_steps/pubspec.yaml; then
+            echo "::error::examples/codelab_steps/pubspec.yaml must stay standalone for DartPad (no resolution: workspace or path: dependencies)."
+            exit 1
+          fi
+          trap 'rm -f examples/codelab_steps/pubspec_overrides.yaml examples/codelab_steps/pubspec.lock' EXIT
+          cat <<'EOF' > examples/codelab_steps/pubspec_overrides.yaml
+          dependency_overrides:
+            flutter_slug:
+              path: ../../packages/flutter_slug
+            slug_font:
+              path: ../../packages/slug_font
+          EOF
+          (
+            cd examples/codelab_steps
+            flutter pub get
+            dart analyze
+          )
 
       - name: Validate dartdoc links (slug_font)
         working-directory: packages/slug_font

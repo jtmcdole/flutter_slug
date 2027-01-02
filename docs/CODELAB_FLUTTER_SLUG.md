@@ -1,6 +1,8 @@
 # Codelab: From Plain GPU Text to 3D Stenciled Scenes & Pre-Warmed HUDs
 
 > **Developer Guides:** [Mental Model](MENTAL_MODEL.md) · **Codelab** (you are here) · [API Architecture & UML Reference](API_ARCHITECTURE.md)
+>
+> **Runnable Micro-Examples:** [examples/codelab_steps](../examples/codelab_steps/README.md) ([Open in DartPad](https://dartpad.dev/?url=https://jtmcdole.github.io/flutter_slug/codelab_steps.tar.gz&file=lib/main.dart) — activates once `0.1.1` publishes to `pub.dev`) · [examples/visor_hud](../examples/visor_hud/lib/main.dart) · [examples/card_hand](../examples/card_hand/lib/main.dart)
 
 A Flutter developer starts with three types—[`SlugFontFace`](../packages/slug_font/lib/src/slug_font_face.dart), [`SlugTextStyle`](../packages/flutter_slug/lib/src/slug_text_style.dart), and [`SlugText`](../packages/flutter_slug/lib/src/slug_text.dart)—and graduates to per-cluster kinetic animation, 3D surface deformation, multi-layer hardware-stenciled scenes, and pre-warmed in-game HUDs by composing orthogonal objects rather than rewriting layout code.
 
@@ -179,7 +181,7 @@ On Web (`flutter build web --wasm`), `flutter_slug` renders through a single reu
    ```
 
 > [!TIP]
-> **Running Live Examples on `dartpad.dev`:** The custom `wasmUri`, `SlugFontFace.defaultWebWasmUri`, and automatic jsDelivr fallback (landed in [PR #15](https://github.com/jtmcdole/flutter_slug/pull/15)) become available directly on `dartpad.dev` once `slug_font` `0.1.1` and `flutter_slug` `0.1.1` publish to `pub.dev`. Because DartPad does not package local `rootBundle` font assets, fetch `.ttf` bytes over HTTPS from a CORS-enabled host instead:
+> **Running Live Examples on `dartpad.dev`:** The custom `wasmUri`, `SlugFontFace.defaultWebWasmUri`, and automatic jsDelivr fallback (landed in [PR #15](https://github.com/jtmcdole/flutter_slug/pull/15)) become available directly on `dartpad.dev` once `slug_font` `0.1.1` and `flutter_slug` `0.1.1` publish to `pub.dev`. Launch the multi-file 4-step codelab (`examples/codelab_steps/`) via DartPad's `?url=` archive loader at `https://dartpad.dev/?url=https://jtmcdole.github.io/flutter_slug/codelab_steps.tar.gz&file=lib/main.dart` (generated alongside the Web Wasm demos by `tool/build_pages.{ps1,sh}`). Because DartPad does not package local `rootBundle` font assets, `examples/codelab_steps/lib/font_loader.dart` fetches `.ttf` bytes over HTTPS using `package:http`:
 
 ```dart
 import 'dart:js_interop';
@@ -227,7 +229,7 @@ Game HUDs are a natural fit for Lengyel Slug: curved helmet visors ([`SlugDeform
    - Merge simultaneous floating damage callouts via [`SlugParagraphLayout.compose`](../packages/slug_font/lib/src/slug_text_layout.dart) into **one** `SlugLayer` animated in a single draw call through [`SlugGlyphMotionModifier.clusters`](../packages/flutter_slug/lib/src/glyph_motion.dart).
 3. **Ticker-Decoupled Event Ingestion (`core_bus`):**
    - Use `Event<T>.broadcast` + `addListener` for high-frequency ephemeral combat spawns (synchronous callbacks avoid `StreamController` microtask churn and avoid calling `setState` per hit).
-   - Use `Event<T>.replay(limit: 1)` for stateful HUD chrome (ammo, shields, objectives) so late-mounting visor layers hydrate immediately.
+   - Use `Event<T>.replay` (single latest value, or `.replays(limit: N)` for history) for stateful HUD chrome (ammo, shields, objectives) so late-mounting visor layers hydrate immediately.
    - Rebuild the composed callout swarm only on frames when a callout spawns or expires, and advance per-cluster motion transforms once per vsync `Ticker`.
    - Optionally feed [`SlugTelemetryController`](../packages/flutter_slug/lib/src/telemetry.dart) samples back onto `core_bus` for closed-loop quality throttling if frame latency rises.
 4. **Explicit `SlugTuning`:** Raise `maxCachedMeshes` (for example `64`) for dynamic HUD pools, and choose `.alwaysLiveVector` for continuously moving curved visors or `.autoRetained` when static panels settle.
@@ -277,10 +279,7 @@ final class VisorTelemetry {
 }
 
 const combatDamageEvent = Event<DamageDealt>.broadcast(name: 'hud.damage');
-const visorStateEvent = Event<VisorTelemetry>.replay(
-  name: 'hud.visor',
-  limit: 1,
-);
+const visorStateEvent = Event<VisorTelemetry>.replay(name: 'hud.visor');
 
 final class _ActiveCallout {
   _ActiveCallout({
