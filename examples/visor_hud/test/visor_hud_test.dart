@@ -15,8 +15,9 @@ import 'package:visor_hud/src/hud_director.dart';
 
 void main() {
   testWidgets(
-    'HudSlugDirector pre-warms VRAM with zero .notdef, hydrates replay, '
-    'batches core_bus spawns with zero mid-combat uploads, and renders visor + damage pixels on GPU',
+    'HudSlugDirector pre-warms VRAM with zero .notdef, builds 4 angled 3D '
+    'cockpit panels + canopy arc, keeps zero mid-combat uploads and zero mesh '
+    'rebuilds under head-look parallax, and renders amber + cyan pixels on GPU',
     (tester) async {
       final firaData = await tester.runAsync(
         () => rootBundle.load(SlugTestFonts.assetPath(SlugTestFonts.firaCode)),
@@ -62,8 +63,24 @@ void main() {
       final bus = EventBus();
       visorStateEvent.post(
         bus,
-        const VisorTelemetry(ammo: 99, shieldPct: 88, wave: 2),
+        const VisorTelemetry(
+          ammo: 114,
+          shieldPct: 96,
+          fuelPct: 88,
+          sysPips: 2,
+          engPips: 3,
+          wepPips: 4,
+          targetName: 'COBRA MK-III',
+          targetHullPct: 84,
+          targetRangeKm: 1.42,
+          targetStatus: 'HOSTILE',
+          headingDeg: 274,
+          pitchDeg: 4,
+        ),
       );
+      commsLogEvent.post(bus, '[SYS] CANOPY HUD ONLINE');
+      commsLogEvent.post(bus, '[NAV] 4 CONTACTS IN SECTOR');
+      commsLogEvent.post(bus, '[WEP] PULSE LASERS ARMED');
 
       final director = HudSlugDirector(
         bus: bus,
@@ -72,10 +89,14 @@ void main() {
       );
       addTearDown(director.dispose);
 
-      // Replay hydrated top + bottom visor panels immediately without new uploads.
-      final initialLayers = director.buildLayers(const Size(1280, 720));
-      expect(initialLayers, hasLength(2));
-      for (final layer in initialLayers) {
+      // 1 canopy curvedPanel + 4 angled planar3D cockpit wing panels.
+      final cockpitLayers = director.buildLayers(const Size(1280, 720));
+      expect(cockpitLayers, hasLength(5));
+      expect(cockpitLayers.first.deformer, isA<SlugCurvedSurfaceDeformer>());
+      for (var i = 1; i < 5; i++) {
+        expect(cockpitLayers[i].deformer, isA<SlugPlanar3DDeformer>());
+      }
+      for (final layer in cockpitLayers) {
         expect(layer.layout!.glyphs.every((g) => g.glyphId != 0), isTrue);
       }
 
@@ -83,33 +104,43 @@ void main() {
         bus,
         const DamageDealt(
           amount: 420,
-          screenOrigin: Offset(540, 340),
+          screenOrigin: Offset(520, 320),
+          velocity: Offset(-35, -24),
           isCrit: true,
         ),
       );
       combatDamageEvent.post(
         bus,
-        const DamageDealt(amount: 85, screenOrigin: Offset(580, 410)),
+        const DamageDealt(
+          amount: 85,
+          screenOrigin: Offset(690, 390),
+          velocity: Offset(42, -18),
+        ),
       );
-      director.tick(const Duration(milliseconds: 100));
+      director.tick(const Duration(milliseconds: 120));
 
       expect(director.activeCalloutCount, equals(2));
-      expect(director.totalSpawns, equals(2));
+      expect(director.zeroMidCombatUploads, isTrue);
+      final origins = director.activeCalloutOrigins;
       expect(
-        director.zeroMidCombatUploads,
-        isTrue,
-        reason: 'Boot prewarm must eliminate mid-combat atlas uploads',
+        (origins[0] - origins[1]).distance,
+        greaterThan(80.0),
+        reason: 'Active combat callouts must stay spatially separated',
       );
 
       final activeLayers = director.buildLayers(const Size(1280, 720));
-      expect(activeLayers, hasLength(3));
+      expect(activeLayers, hasLength(6));
       expect(
         activeLayers.last.layout!.glyphs.every((g) => g.glyphId != 0),
         isTrue,
       );
 
       if (engine != null) {
-        final image = engine.renderLayers(
+        final telemetry = SlugTelemetryController()..startCapture();
+        addTearDown(telemetry.dispose);
+
+        // Warm mesh cache on Frame 1.
+        final img1 = engine.renderLayers(
           logicalSize: const Size(1280, 720),
           devicePixelRatio: 1.0,
           layers: activeLayers,
@@ -118,53 +149,72 @@ void main() {
             renderPolicy: .alwaysLiveVector,
             maxCachedMeshes: 64,
           ),
+          telemetry: telemetry,
         );
-        expect(image, isNotNull);
+        img1?.dispose();
+
+        // Pointer head-look parallax must produce 0.0 ms mesh rebuilds!
+        director.setHeadLook(const Offset(0.65, -0.45));
+        final parallaxLayers = director.buildLayers(const Size(1280, 720));
+        final img2 = engine.renderLayers(
+          logicalSize: const Size(1280, 720),
+          devicePixelRatio: 1.0,
+          layers: parallaxLayers,
+          backgroundColor: const Color(0x00000000),
+          tuning: const SlugTuning(
+            renderPolicy: .alwaysLiveVector,
+            maxCachedMeshes: 64,
+          ),
+          telemetry: telemetry,
+        );
+        expect(img2, isNotNull);
+        expect(telemetry.latest!.meshBuildMs, equals(0.0));
+
         final byteData = await tester.runAsync(
-          () => image!.toByteData(format: ui.ImageByteFormat.rawRgba),
+          () => img2!.toByteData(format: ui.ImageByteFormat.rawRgba),
         );
-        image!.dispose();
+        img2!.dispose();
         final pixels = byteData!.buffer.asUint8List();
         final totalPixels = pixels.length ~/ 4;
-        var nonEmptyPixels = 0;
-        var cyanInkPixels = 0;
-        var goldCritPixels = 0;
+        var nonEmpty = 0;
+        var amberPixels = 0;
+        var cyanPixels = 0;
         for (var i = 0; i < pixels.length; i += 4) {
           final r = pixels[i];
           final g = pixels[i + 1];
           final b = pixels[i + 2];
           final a = pixels[i + 3];
-          if (a > 10) nonEmptyPixels++;
-          if (b > 170 && g > 130 && r < 120) cyanInkPixels++;
-          if (r > 190 && g > 140 && b < 100) goldCritPixels++;
+          if (a > 10) nonEmpty++;
+          if (r > 180 && g > 70 && g < 185 && b < 70) amberPixels++;
+          if (b > 170 && g > 130 && r < 110) cyanPixels++;
         }
         expect(
-          nonEmptyPixels / totalPixels,
-          greaterThan(0.05),
-          reason: 'Expected >5% rendered visor panel + damage pixels',
+          nonEmpty / totalPixels,
+          greaterThan(0.10),
+          reason: 'Expected >10% cockpit wing + canopy + swarm pixels',
         );
         expect(
-          cyanInkPixels,
-          greaterThan(500),
-          reason: 'Expected cyan visor telemetry glyph ink pixels',
+          amberPixels,
+          greaterThan(1500),
+          reason: 'Expected Elite amber (0xFFFF7A00) wing borders & ink pixels',
         );
         expect(
-          goldCritPixels,
-          greaterThan(150),
-          reason: 'Expected gold CRIT damage callout glyph ink pixels',
+          cyanPixels,
+          greaterThan(1500),
+          reason: 'Expected shield-cyan (0xFF38BDF8) wing borders & ink pixels',
         );
       }
 
-      // Callouts expire cleanly past TTL.
-      director.tick(const Duration(milliseconds: 1200));
+      // Callouts expire cleanly past 1.25s TTL.
+      director.tick(const Duration(milliseconds: 1400));
       expect(director.activeCalloutCount, equals(0));
-      expect(director.buildLayers(const Size(1280, 720)), hasLength(2));
+      expect(director.buildLayers(const Size(1280, 720)), hasLength(5));
     },
   );
 
   testWidgets(
-    'VisorHudApp mounts full-size SlugScene, fires bursts, renders visible HUD '
-    'pixels on GPU, toggles auto-fire, and registers licenses',
+    'VisorHudApp staggers burst shots across targets with separated callouts, '
+    'renders amber + cyan cockpit on GPU, and keeps zero mid-combat uploads',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -186,10 +236,12 @@ void main() {
 
       expect(find.byKey(const Key('visor_error_text')), findsNothing);
       expect(find.byKey(const Key('visor_fire_btn')), findsOneWidget);
-      expect(find.byKey(const Key('visor_autofire_toggle')), findsOneWidget);
-      expect(find.byKey(const Key('visor_telemetry_pill')), findsOneWidget);
 
+      // Fire staggered 3-shot burst across distinct targets (0ms, 135ms, 270ms).
       await tester.tap(find.byKey(const Key('visor_fire_btn')));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 150));
       await tester.pump(const Duration(milliseconds: 32));
       expect(find.textContaining('spawns=3'), findsOneWidget);
       expect(find.textContaining('midCombatAtlasUploads=0'), findsOneWidget);
@@ -197,9 +249,19 @@ void main() {
       final sceneFinder = find.byKey(const Key('visor_slug_scene'));
       if (sceneFinder.evaluate().isNotEmpty) {
         expect(find.byKey(const Key('visor_gpu_notice')), findsNothing);
-        final sceneSize = tester.getSize(sceneFinder);
-        expect(sceneSize.width, greaterThan(1000.0));
-        expect(sceneSize.height, greaterThan(600.0));
+        final size = tester.getSize(sceneFinder);
+        expect(size.width, greaterThan(1000.0));
+        expect(size.height, greaterThan(600.0));
+
+        // Verify the composed damage swarm spans across separated targets.
+        final sceneWidget = tester.widget<SlugScene>(sceneFinder);
+        expect(sceneWidget.layers, hasLength(6));
+        final swarmLayout = sceneWidget.layers.last.layout!;
+        expect(
+          swarmLayout.width,
+          greaterThan(140.0),
+          reason: 'Staggered burst callouts must fan across distinct targets',
+        );
 
         final boundary =
             boundaryKey.currentContext!.findRenderObject()!
@@ -210,26 +272,23 @@ void main() {
         );
         widgetImg!.dispose();
         final pixels = byteData!.buffer.asUint8List();
-        var cyanPixels = 0;
-        // Scan top curved visor band (y = 10..95).
-        for (var y = 10; y < 95; y++) {
-          for (var x = 200; x < 1080; x++) {
-            final idx = (y * 1280 + x) * 4;
-            if (pixels[idx + 2] > 170 && pixels[idx + 1] > 130) {
-              cyanPixels++;
-            }
-          }
+        var amber = 0;
+        var cyan = 0;
+        for (var i = 0; i < pixels.length; i += 4) {
+          final r = pixels[i];
+          final g = pixels[i + 1];
+          final b = pixels[i + 2];
+          if (r > 180 && g > 70 && g < 185 && b < 70) amber++;
+          if (b > 170 && g > 130 && r < 110) cyan++;
         }
-        expect(
-          cyanPixels,
-          greaterThan(400),
-          reason: 'Expected visible cyan visor panel ink in VisorHudApp frame',
-        );
+        expect(amber, greaterThan(1500));
+        expect(cyan, greaterThan(1500));
       }
 
+      // Toggle auto-fire and verify licenses.
       await tester.tap(find.byKey(const Key('visor_autofire_toggle')));
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
 
       final entries = await tester.runAsync(
         () => LicenseRegistry.licenses.toList(),

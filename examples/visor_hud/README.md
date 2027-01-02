@@ -1,10 +1,10 @@
-# `visor_hud` — Pre-Warmed Curved Helmet-Visor HUD (`flutter_slug`)
+# `visor_hud` — *Elite Dangerous*-Style 3D Holographic Cockpit HUD (`flutter_slug`)
 
-Runnable micro-example implementing the `HudSlugDirector` recipe from [`docs/CODELAB_FLUTTER_SLUG.md`](../../docs/CODELAB_FLUTTER_SLUG.md):
+Runnable micro-example implementing the `HudSlugDirector` recipe from [`docs/CODELAB_FLUTTER_SLUG.md`](../../docs/CODELAB_FLUTTER_SLUG.md) as a 3D space-cockpit HUD:
 
-- `package:core_bus`: `Event<DamageDealt>.broadcast` + synchronous `addListener` for high-frequency damage spawns, plus `Event<VisorTelemetry>.replay` for stateful ammo/shield/wave hydration.
+- `package:core_bus`: `Event<DamageDealt>.broadcast`, `Event<VisorTelemetry>.replay`, and `Event<String>.replays(limit: 3)` for high-frequency damage spawns, ship/target state, and tactical comms.
 - Boot-time VRAM glyph pre-warming via `engine.ensureLayoutBaked(...)` (`0` mid-combat HarfBuzz outline extractions or atlas uploads).
-- Two-tier `SlugScene` batching: curved helmet-visor telemetry panels (`SlugDeformer.curvedPanel` + `liningTabular`/`slashedZero`) and a single composed floating damage swarm (`SlugParagraphLayout.compose` + `SlugGlyphMotionModifier.clusters`) over a lightweight procedural starfield/reticle `CustomPainter`.
+- 4 angled `SlugDeformer.planar3D` obsidian wing panels (`COMMS`, `INFO / VRAM`, `TARGET / NAV`, `SYS | ENG | WEP`) + center `SlugDeformer.curvedPanel` heading/pitch arc + single composed floating damage swarm (`SlugParagraphLayout.compose` + `SlugGlyphMotionModifier.clusters`) with pointer head-look parallax (`meshBuildMs == 0.0`), radial warp stars, 3D wireframe targets, and twin hardpoint laser tracers.
 
 ## Run
 

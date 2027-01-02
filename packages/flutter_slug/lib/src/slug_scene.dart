@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -227,6 +228,30 @@ final class _SlugSceneState extends State<SlugScene> {
     return true;
   }
 
+  static Size _computeFallbackBounds(List<SlugLayer> layers) {
+    var maxW = 0.0;
+    var maxH = 0.0;
+    for (final layer in layers) {
+      if (layer.sheetRect case final rect?) {
+        if (rect.right.isFinite) maxW = math.max(maxW, rect.right);
+        if (rect.bottom.isFinite) maxH = math.max(maxH, rect.bottom);
+      }
+      if (layer.layout case final layout?) {
+        final w = layer.contentOffset.dx + layout.width;
+        final h = layer.contentOffset.dy + layout.height;
+        if (w.isFinite) maxW = math.max(maxW, w);
+        if (h.isFinite) maxH = math.max(maxH, h);
+      }
+      if (layer.versoLayout case final verso?) {
+        final w = layer.contentOffset.dx + verso.width;
+        final h = layer.contentOffset.dy + verso.height;
+        if (w.isFinite) maxW = math.max(maxW, w);
+        if (h.isFinite) maxH = math.max(maxH, h);
+      }
+    }
+    return Size(maxW.ceilToDouble(), maxH.ceilToDouble());
+  }
+
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
@@ -248,11 +273,18 @@ final class _SlugSceneState extends State<SlugScene> {
       }
     }
 
+    final fallbackSize = _computeFallbackBounds(widget.layers);
     if (engine == null || engine.isDisposed) {
-      return const SizedBox.expand();
+      return SlugSurfacePaintBox(
+        delegate: const _EmptySlugScenePainter(),
+        expandToBoundedConstraints: true,
+        fallbackSize: fallbackSize,
+      );
     }
 
     return SlugSurfacePaintBox(
+      expandToBoundedConstraints: true,
+      fallbackSize: fallbackSize,
       delegate: _SlugScenePainter(
         engine: engine,
         layers: widget.layers,
@@ -265,6 +297,16 @@ final class _SlugSceneState extends State<SlugScene> {
       ),
     );
   }
+}
+
+final class _EmptySlugScenePainter extends SlugSurfacePaintDelegate {
+  const _EmptySlugScenePainter();
+
+  @override
+  void paint(Canvas canvas, Size size, Matrix4 logicalToRoot) {}
+
+  @override
+  bool shouldRepaint(covariant _EmptySlugScenePainter oldDelegate) => false;
 }
 
 final class _SlugScenePainter extends SlugSurfacePaintDelegate {
