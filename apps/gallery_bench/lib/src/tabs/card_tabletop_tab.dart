@@ -58,6 +58,53 @@ final class CardTabletopTab extends StatefulWidget {
   /// Convenience callback toggling `.cacheStatus` overlay on/off.
   final VoidCallback onToggleCacheOverlay;
 
+  /// Canonical title for the `MULTI-FACE CHAIN` card.
+  static const String multiFaceCardTitle = 'MULTI-FACE CHAIN 🌈';
+
+  /// Canonical body text for the `MULTI-FACE CHAIN` card exercising four
+  /// distinct font faces in a single [SlugFontChain]:
+  /// - `EBGaramond` (`office` `ffi` / `waffle` `ffl` serif ligatures + prose)
+  /// - `FiraCode` (`≢`, `⟹`, `✓` technical/math fallback glyphs)
+  /// - `NotoColorEmoji` `COLRv1` (`🌈`, `🔥`, plus skin-tone & ZWJ clusters
+  ///   `🧑🏾`, `👩🏽‍💻`, `🤝🏿`)
+  /// - `TwemojiMozilla` `COLRv0` (`♥️` crimson flat-vector fallback)
+  static const String multiFaceCardBody =
+      'office \u{2262} waffle \u{27F9} \u{2713}\n'
+      '\u{1F525} \u{1F9D1}\u{1F3FE} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB} '
+      '\u{1F91D}\u{1F3FF} \u{00B7} \u{2665}\u{FE0F} v0\n'
+      '4 faces \u{00B7} 4096 atlas';
+
+  /// Full laid-out string rendered on the `MULTI-FACE CHAIN` card.
+  static const String multiFaceCardText =
+      '$multiFaceCardTitle\n\n$multiFaceCardBody';
+
+  /// Canonical logical card width in layout units.
+  static const double canonicalCardWidth = 380.0;
+
+  /// Canonical logical card height in layout units.
+  static const double canonicalCardHeight = 260.0;
+
+  /// Canonical inner text wrap width inside each `380x260` tabletop card.
+  static const double canonicalTextWidth = canonicalCardWidth - 64.0;
+
+  /// Canonical font size for the serif-primary `MULTI-FACE CHAIN` card,
+  /// visually matching `FiraCode` cards at `18.0` despite `EBGaramond`'s
+  /// smaller x-height.
+  static const double multiFaceCardFontSize = 20.0;
+
+  /// Canonical line height multiplier for tabletop cards.
+  static const double cardLineHeight = 1.42;
+
+  /// Builds the ordered multi-face fallback chain used by `MULTI-FACE CHAIN`:
+  /// variable serif -> variable monospace -> `COLRv1` -> `COLRv0` -> `CBDT`.
+  static SlugFontChain buildMultiFaceChain({
+    required SlugFontFace serif,
+    required SlugFontFace code,
+    required SlugFontFace colrV1,
+    required SlugFontFace colrV0,
+    required SlugFontFace cbdt,
+  }) => SlugFontChain(primary: serif, fallbacks: [code, colrV1, colrV0, cbdt]);
+
   @override
   State<CardTabletopTab> createState() => _CardTabletopTabState();
 }
@@ -111,8 +158,8 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
     ),
     _TabletopCardSpec(
       id: 'mixed',
-      title: 'MULTI-FACE CHAIN 🌈',
-      body: 'office !== waffle\n🔥 COLRv1 · ♠️ v0\nShared 4096 atlas',
+      title: CardTabletopTab.multiFaceCardTitle,
+      body: CardTabletopTab.multiFaceCardBody,
       fontMode: _CardFontMode.mixedAll,
       sheetColor: Color(0xFF24211D),
       borderColor: Color(0xFFFBBF24),
@@ -128,8 +175,8 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
   // Canonical card logical coordinates projected through SlugCamera so cards
   // scale cleanly to any monitor size at full native physical pixel density
   // with zero mesh rebuilds on window resize.
-  static const double _cardWidth = 380.0;
-  static const double _cardHeight = 260.0;
+  static const double _cardWidth = CardTabletopTab.canonicalCardWidth;
+  static const double _cardHeight = CardTabletopTab.canonicalCardHeight;
   static const Rect _canonicalSheetRect = Rect.fromLTWH(
     14.0,
     12.0,
@@ -137,7 +184,7 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
     _cardHeight - 24.0,
   );
   static const Offset _canonicalContentOffset = Offset(32.0, 30.0);
-  static const double _canonicalTextWidth = _cardWidth - 64.0;
+  static const double _canonicalTextWidth = CardTabletopTab.canonicalTextWidth;
 
   // Cache derived variable-weight faces by quantized weight (step 25) so
   // slider scrubbing reuses existing faceIds & baked atlas rows cleanly.
@@ -201,13 +248,12 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
       primary: _firaForWeight(weight),
       fallbacks: [widget.fonts.notoCbdt, widget.fonts.notoColrV1],
     ),
-    _CardFontMode.mixedAll => SlugFontChain(
-      primary: _ebForWeight(weight),
-      fallbacks: [
-        widget.fonts.notoColrV1,
-        widget.fonts.twemojiV0,
-        widget.fonts.notoCbdt,
-      ],
+    _CardFontMode.mixedAll => CardTabletopTab.buildMultiFaceChain(
+      serif: _ebForWeight(weight),
+      code: _firaForWeight(weight),
+      colrV1: widget.fonts.notoColrV1,
+      colrV0: widget.fonts.twemojiV0,
+      cbdt: widget.fonts.notoCbdt,
     ),
   };
 
@@ -217,9 +263,13 @@ final class _CardTabletopTabState extends State<CardTabletopTab> {
       () => SlugTextLayout.layout(
         text: '${spec.title}\n\n${spec.body}',
         fontChain: _chainFor(spec.fontMode, weight),
-        fontSize: spec.fontMode == _CardFontMode.serifEmoji ? 21.0 : 18.0,
+        fontSize: switch (spec.fontMode) {
+          _CardFontMode.serifEmoji => 21.0,
+          _CardFontMode.mixedAll => CardTabletopTab.multiFaceCardFontSize,
+          _ => 18.0,
+        },
         maxWidth: _canonicalTextWidth,
-        lineHeight: 1.42,
+        lineHeight: CardTabletopTab.cardLineHeight,
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gallery_bench/main.dart';
 import 'package:gallery_bench/src/studio_assets.dart';
 import 'package:gallery_bench/src/studio_licenses.dart';
+import 'package:gallery_bench/src/tabs/card_tabletop_tab.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:slug_font/slug_font.dart';
 
@@ -325,6 +326,145 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'CardTabletopTab MULTI-FACE CHAIN shapes skin-tone & ZWJ clusters into '
+    'single fused COLRv1 glyphs and genuinely hits all 4 chained faces',
+    (tester) async {
+      final bundle = await tester.runAsync(StudioFontBundle.load);
+      expect(bundle, isNotNull);
+      addTearDown(bundle!.dispose);
+
+      final ebBold = bundle.ebGaramond.withVariations(const [
+        SlugFontVariation.weight(700),
+      ]);
+      addTearDown(ebBold.dispose);
+
+      for (final (:serif, :code, :label) in [
+        (serif: bundle.ebGaramond, code: bundle.firaCode, label: 'wght 400'),
+        (serif: ebBold, code: bundle.firaCodeBold, label: 'wght 700'),
+      ]) {
+        final chain = CardTabletopTab.buildMultiFaceChain(
+          serif: serif,
+          code: code,
+          colrV1: bundle.notoColrV1,
+          colrV0: bundle.twemojiV0,
+          cbdt: bundle.notoCbdt,
+        );
+
+        // Verify each skin-tone / ZWJ showcase cluster shapes to 1 fused COLRv1
+        // glyph (never .notdef, never decomposed pieces like [👩🏽, 💻]).
+        for (final grapheme in const [
+          '\u{1F9D1}\u{1F3FE}', // 🧑🏾
+          '\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}', // 👩🏽‍💻
+          '\u{1F91D}\u{1F3FF}', // 🤝🏿
+        ]) {
+          final runs = chain.itemize(grapheme);
+          expect(runs, hasLength(1), reason: '$label run count for $grapheme');
+          expect(runs.single.face.faceId, equals(bundle.notoColrV1.faceId));
+
+          final shaped = runs.single.face.shape(grapheme);
+          expect(
+            shaped,
+            hasLength(1),
+            reason: '$label must fuse $grapheme into 1 glyph, got $shaped',
+          );
+          expect(shaped.single.glyphId, isNot(equals(0)));
+          expect(
+            bundle.notoColrV1.colorGlyphFormat(shaped.single.glyphId),
+            equals(SlugColorGlyphFormat.colrV1PaintGraph),
+          );
+        }
+
+        // Verify the crimson heart ('♥️') falls through EBGaramond, FiraCode,
+        // and Noto COLRv1 into Twemoji COLRv0 as 1 flat-vector color glyph.
+        const v0Heart = '\u{2665}\u{FE0F}';
+        final heartRuns = chain.itemize(v0Heart);
+        expect(heartRuns, hasLength(1));
+        expect(heartRuns.single.face.faceId, equals(bundle.twemojiV0.faceId));
+        final heartShaped = heartRuns.single.face.shape(v0Heart);
+        expect(heartShaped, hasLength(1));
+        expect(heartShaped.single.glyphId, isNot(equals(0)));
+        expect(
+          bundle.twemojiV0.colorGlyphFormat(heartShaped.single.glyphId),
+          equals(SlugColorGlyphFormat.colrV0Layers),
+        );
+
+        // Verify the full MULTI-FACE CHAIN card layout fits cleanly inside the
+        // 380x260 card with zero wrapping, zero .notdef, serif ffi/ffl
+        // ligatures, FiraCode fallback symbols, COLRv1, and COLRv0 faces.
+        final layout = SlugTextLayout.layout(
+          text: CardTabletopTab.multiFaceCardText,
+          fontChain: chain,
+          fontSize: CardTabletopTab.multiFaceCardFontSize,
+          maxWidth: CardTabletopTab.canonicalTextWidth,
+          lineHeight: CardTabletopTab.cardLineHeight,
+        );
+
+        expect(
+          layout.glyphs.every((g) => g.glyphId != 0),
+          isTrue,
+          reason: '$label had .notdef glyph in MULTI-FACE CHAIN card',
+        );
+        expect(
+          layout.lines,
+          hasLength(5),
+          reason:
+              '$label wrapped unexpectedly inside 316px card width '
+              '(lines=${layout.lines.length})',
+        );
+        for (final line in layout.lines) {
+          expect(
+            line.width,
+            lessThanOrEqualTo(CardTabletopTab.canonicalTextWidth),
+            reason: '$label line ${line.lineIndex} overflowed card width',
+          );
+        }
+        expect(
+          layout.height,
+          lessThan(CardTabletopTab.canonicalCardHeight - 54.0),
+          reason: '$label overflowed vertical card bounds',
+        );
+
+        final usedFaceIds = {for (final g in layout.glyphs) g.face.faceId};
+        expect(
+          usedFaceIds,
+          containsAll([
+            serif.faceId,
+            code.faceId,
+            bundle.notoColrV1.faceId,
+            bundle.twemojiV0.faceId,
+          ]),
+          reason: '$label must exercise all 4 faces in MULTI-FACE CHAIN',
+        );
+
+        // Confirm 'office' ('ffi') and 'waffle' ('ffl') both ligate in serif.
+        final serifTriLigatures = [
+          for (final c in layout.clusters)
+            if (c.ligatureComponentCount == 3)
+              CardTabletopTab.multiFaceCardText.substring(
+                c.utf16Start,
+                c.utf16End,
+              ),
+        ];
+        expect(serifTriLigatures, containsAll(['ffi', 'ffl']));
+
+        // Confirm '≢', '⟹', and '✓' genuinely fall back to FiraCode.
+        final firaGlyphClusters = {
+          for (final g in layout.glyphs)
+            if (g.face.faceId == code.faceId)
+              CardTabletopTab.multiFaceCardText.substring(
+                layout.clusters[g.clusterIndex].utf16Start,
+                layout.clusters[g.clusterIndex].utf16End,
+              ),
+        };
+        expect(
+          firaGlyphClusters,
+          containsAll(['\u{2262}', '\u{27F9}', '\u{2713}']),
+        );
+      }
     },
   );
 }

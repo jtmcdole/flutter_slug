@@ -135,6 +135,131 @@ void main() {
       expect(notoV1.shape(familyRun.text), hasLength(1));
     });
 
+    test(
+      'shapes skin-tone & ZWJ clusters (🧑🏾, 👩🏽‍💻, 🤝🏿) to single fused COLRv1 '
+      'glyphs and routes 4-face fallback across EBGaramond, FiraCode, COLRv1, '
+      'and Twemoji COLRv0',
+      () async {
+        final ebBytes = await loadTestFontBytes('EBGaramond.ttf');
+        final firaBytes = await loadTestFontBytes(
+          'FiraCode-VariableFont_wght.ttf',
+        );
+        final notoV1Bytes = await loadTestFontBytes(
+          'NotoColorEmoji-COLRv1-subset.ttf',
+        );
+        final twemojiBytes = await loadTestFontBytes(
+          'TwemojiMozilla-COLRv0-subset.ttf',
+        );
+
+        final eb = await SlugFontFace.loadFromBytes(ebBytes);
+        final fira = await SlugFontFace.loadFromBytes(firaBytes);
+        final notoV1 = await SlugFontFace.loadFromBytes(notoV1Bytes);
+        final twemoji = await SlugFontFace.loadFromBytes(twemojiBytes);
+        addTearDown(() {
+          eb.dispose();
+          fira.dispose();
+          notoV1.dispose();
+          twemoji.dispose();
+        });
+
+        final chain = SlugFontChain(
+          primary: eb,
+          fallbacks: [fira, notoV1, twemoji],
+        );
+
+        // Each skin-tone / ZWJ grapheme cluster must resolve to notoV1 and
+        // ligate to exactly 1 non-.notdef COLRv1 glyph (never decomposed).
+        final acc = SlugAtlasAccumulator();
+        for (final grapheme in const [
+          '\u{1F9D1}\u{1F3FE}', // 🧑🏾
+          '\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}', // 👩🏽‍💻
+          '\u{1F91D}\u{1F3FF}', // 🤝🏿
+        ]) {
+          final runs = chain.itemize(grapheme);
+          expect(
+            runs,
+            hasLength(1),
+            reason: 'Expected single run for $grapheme',
+          );
+          expect(runs.single.face.faceId, equals(notoV1.faceId));
+
+          final shaped = notoV1.shape(grapheme);
+          expect(
+            shaped,
+            hasLength(1),
+            reason: 'Expected 1 fused glyph for $grapheme, got $shaped',
+          );
+          final gid = shaped.single.glyphId;
+          expect(
+            gid,
+            isNot(equals(0)),
+            reason: 'Unexpected .notdef for $grapheme',
+          );
+          expect(
+            notoV1.colorGlyphFormat(gid),
+            equals(SlugColorGlyphFormat.colrV1PaintGraph),
+          );
+          final colorGlyph = notoV1.extractColorGlyph(gid);
+          expect(colorGlyph, isA<SlugColrV1Glyph>());
+          expect((colorGlyph! as SlugColrV1Glyph).paints, isNotEmpty);
+
+          acc.append(notoV1, [gid]);
+          expect(acc.contains(SlugGlyphKey(notoV1.faceId, gid)), isTrue);
+        }
+
+        // Crimson heart suit with VS16 ('♥️') skips monochrome FiraCode and
+        // missing COLRv1 entry, falling through to Twemoji COLRv0 (#BE1931).
+        const v0Heart = '\u{2665}\u{FE0F}';
+        final heartRuns = chain.itemize(v0Heart);
+        expect(heartRuns, hasLength(1));
+        expect(heartRuns.single.face.faceId, equals(twemoji.faceId));
+        final heartShaped = twemoji.shape(v0Heart);
+        expect(heartShaped, hasLength(1));
+        expect(heartShaped.single.glyphId, isNot(equals(0)));
+        expect(
+          twemoji.colorGlyphFormat(heartShaped.single.glyphId),
+          equals(SlugColorGlyphFormat.colrV0Layers),
+        );
+        final heartV0 =
+            twemoji.extractColorGlyph(heartShaped.single.glyphId)!
+                as SlugColrV0Glyph;
+        expect(heartV0.layers, hasLength(1));
+        expect(
+          heartV0.layers.first.color,
+          equals(const SlugRgbaColor(0xBE, 0x19, 0x31, 0xFF)),
+        );
+
+        // Combined 4-face paragraph exercises EBGaramond (with ffi/ffl),
+        // FiraCode (≢, ⟹, ✓), Noto COLRv1 (🔥, 🧑🏾, 👩🏽‍💻, 🤝🏿), and Twemoji COLRv0 (♥️).
+        const mixedSample =
+            'office \u{2262} waffle \u{27F9} \u{2713}\n'
+            '\u{1F525} \u{1F9D1}\u{1F3FE} \u{1F469}\u{1F3FD}\u{200D}\u{1F4BB} '
+            '\u{1F91D}\u{1F3FF} \u{00B7} \u{2665}\u{FE0F} v0';
+        final layout = SlugTextLayout.layout(
+          text: mixedSample,
+          fontChain: chain,
+          fontSize: 18.0,
+          maxWidth: 316.0,
+        );
+        expect(layout.glyphs.every((g) => g.glyphId != 0), isTrue);
+        final usedFaceIds = {for (final g in layout.glyphs) g.face.faceId};
+        expect(
+          usedFaceIds,
+          containsAll([eb.faceId, fira.faceId, notoV1.faceId, twemoji.faceId]),
+        );
+        expect(
+          layout.clusters.any((c) => c.ligatureComponentCount == 3),
+          isTrue,
+          reason: 'Expected EBGaramond ffi/ffl 3-char ligatures',
+        );
+        expect(
+          layout.lines,
+          hasLength(2),
+          reason: 'Both lines must fit cleanly within 316px card text width',
+        );
+      },
+    );
+
     test('extracts COLRv0 layers with CPAL RGBA colors and auto-bakes all '
         'layer contours into SlugAtlasAccumulator', () async {
       final twemojiBytes = await loadTestFontBytes(
