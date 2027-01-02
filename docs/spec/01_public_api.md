@@ -143,7 +143,8 @@ final class SlugFontFeatures {
 ### 1.6 Font Face, Fallback Chain, Color Emojis, and Hit-Testing Contracts
 
 - `abstract interface class SlugFontFace`:
-  - `static Future<SlugFontFace> loadFromBytes(Uint8List bytes, {List<SlugFontVariation> variations = const []})`
+  - `static Uri? defaultWebWasmUri` (optional global Web URI for `harfbuzz.wasm` probed before local relative asset URLs; no-op on IO)
+  - `static Future<SlugFontFace> loadFromBytes(Uint8List bytes, {List<SlugFontVariation> variations = const [], Uri? wasmUri})`
   - `int get faceId` (monotonic per loaded face and per `withVariations(...)` sibling)
   - `SlugFontMetrics get metrics`
   - `List<SlugFontVariation> get variations`

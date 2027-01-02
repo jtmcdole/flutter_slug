@@ -13,9 +13,12 @@ import 'slug_font_face.dart';
 import 'slug_glyph_key.dart';
 
 /// Loads a [SlugFontFace] from raw font [bytes] backed by native `harfbuzz_ffi`.
+///
+/// The Web-only [wasmUri] parameter is ignored on native IO platforms.
 Future<SlugFontFace> loadFontFaceFromBytes(
   Uint8List bytes, {
   List<SlugFontVariation> variations = const [],
+  Uri? wasmUri,
 }) async {
   return _SlugHarfBuzzIoFace.fromBytes(bytes, variations: variations);
 }

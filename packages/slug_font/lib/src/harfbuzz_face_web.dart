@@ -17,14 +17,19 @@ import 'slug_font_face.dart';
 import 'slug_glyph_key.dart';
 
 /// Loads a [SlugFontFace] from raw font [bytes] backed by `harfbuzz.wasm`.
+///
+/// When initializing the WebAssembly runtime, [wasmUri] (if provided) is probed
+/// ahead of [SlugFontFace.defaultWebWasmUri], local relative asset paths, and
+/// the last-resort CDN fallback.
 Future<SlugFontFace> loadFontFaceFromBytes(
   Uint8List bytes, {
   List<SlugFontVariation> variations = const [],
+  Uri? wasmUri,
 }) async {
   if (bytes.isEmpty) {
     throw ArgumentError('Font byte buffer must not be empty.');
   }
-  final runtime = await _HarfBuzzWasmRuntime.instance();
+  final runtime = await _HarfBuzzWasmRuntime.instance(wasmUri: wasmUri);
   return _SlugHarfBuzzWasmFace.fromBytes(
     runtime,
     bytes,
@@ -297,12 +302,12 @@ final class _HarfBuzzWasmRuntime {
 
   static Future<_HarfBuzzWasmRuntime>? _singletonFuture;
 
-  static Future<_HarfBuzzWasmRuntime> instance() {
+  static Future<_HarfBuzzWasmRuntime> instance({Uri? wasmUri}) {
     final existing = _singletonFuture;
     if (existing != null) {
       return existing;
     }
-    final future = _initialize();
+    final future = _initialize(wasmUri: wasmUri);
     _singletonFuture = future;
     return future.catchError((Object error, StackTrace stackTrace) {
       if (identical(_singletonFuture, future)) {
@@ -331,8 +336,8 @@ final class _HarfBuzzWasmRuntime {
   Uint32List get heapU32 => _buffer.asUint32List();
   Float32List get heapF32 => _buffer.asFloat32List();
 
-  static Future<_HarfBuzzWasmRuntime> _initialize() async {
-    final wasmBuffer = await _fetchHarfBuzzWasm();
+  static Future<_HarfBuzzWasmRuntime> _initialize({Uri? wasmUri}) async {
+    final wasmBuffer = await _fetchHarfBuzzWasm(wasmUri: wasmUri);
     late _JsWasmMemory memory;
 
     void onProcExit(int code) {
@@ -384,8 +389,8 @@ final class _HarfBuzzWasmRuntime {
     return _HarfBuzzWasmRuntime._(exports);
   }
 
-  static Future<JSArrayBuffer> _fetchHarfBuzzWasm() async {
-    final candidates = _candidateWasmUrls();
+  static Future<JSArrayBuffer> _fetchHarfBuzzWasm({Uri? wasmUri}) async {
+    final candidates = _candidateWasmUrls(wasmUri: wasmUri);
     final errors = <String>[];
     for (final url in candidates) {
       final controller = web.AbortController();
@@ -439,42 +444,14 @@ final class _HarfBuzzWasmRuntime {
     );
   }
 
-  static List<String> _candidateWasmUrls() {
-    final href = web.window.location.href;
-    final origin = web.window.location.origin;
-    final pathname = web.window.location.pathname;
-    final urls = <String>[];
-    final seen = <String>{};
-
-    void addUrl(String candidate) {
-      if (seen.add(candidate)) {
-        urls.add(candidate);
-      }
-    }
-
-    // Handle `dart test -p chrome` paths such as `/<token>/test/foo_test.html`.
-    final testIdx = pathname.indexOf('/test/');
-    if (testIdx >= 0) {
-      final prefix = pathname.substring(0, testIdx);
-      addUrl('$origin$prefix/packages/slug_font/src/wasm/harfbuzz.wasm');
-    }
-
-    for (final rel in const [
-      'packages/slug_font/src/wasm/harfbuzz.wasm',
-      '../packages/slug_font/src/wasm/harfbuzz.wasm',
-      'assets/packages/slug_font/src/wasm/harfbuzz.wasm',
-      'assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm',
-      'assets/packages/flutter_slug/harfbuzz/harfbuzz.wasm',
-      'assets/assets/wasm/harfbuzz.wasm',
-      'harfbuzz/harfbuzz.wasm',
-    ]) {
-      addUrl(web.URL(rel, href).href);
-    }
-    addUrl('$origin/packages/slug_font/src/wasm/harfbuzz.wasm');
-    addUrl('$origin/assets/packages/slug_font/src/wasm/harfbuzz.wasm');
-    addUrl('$origin/assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm');
-    return urls;
-  }
+  static List<String> _candidateWasmUrls({Uri? wasmUri}) =>
+      resolveWebWasmCandidateUrls(
+        locationHref: web.window.location.href,
+        locationOrigin: web.window.location.origin,
+        locationPathname: web.window.location.pathname,
+        wasmUri: wasmUri,
+        defaultWasmUri: SlugFontFace.defaultWebWasmUri,
+      );
 
   /// Wraps a JS function in a tiny typed Wasm trampoline and inserts it into
   /// `__indirect_function_table`, returning its function-table index.
