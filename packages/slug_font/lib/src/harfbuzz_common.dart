@@ -9,6 +9,119 @@ import 'slug_glyph_key.dart';
 
 int _nextFaceId = 1;
 
+/// Last-resort CORS-enabled CDN URL for `harfbuzz.wasm` probed on Web only
+/// after explicit URIs and all local/relative asset candidates fail (for
+/// example inside DartPad's sandboxed iframe).
+const String kDefaultWebWasmCdnFallbackUrl =
+    'https://cdn.jsdelivr.net/gh/jtmcdole/flutter_slug@main/'
+    'packages/slug_font/lib/src/wasm/harfbuzz.wasm';
+
+/// Builds the ordered, deduplicated list of candidate `harfbuzz.wasm` URLs to
+/// probe on Web.
+///
+/// Resolution order:
+/// 1. Explicit per-call [wasmUri] (resolved against [locationHref] if relative).
+/// 2. Global [defaultWasmUri] (resolved against [locationHref] if relative).
+/// 3. Local test-runner and relative package/Flutter Web asset URLs derived
+///    from [locationHref], [locationOrigin], and [locationPathname].
+/// 4. [kDefaultWebWasmCdnFallbackUrl] as a last-resort CORS-enabled fallback.
+List<String> resolveWebWasmCandidateUrls({
+  required String locationHref,
+  required String locationOrigin,
+  required String locationPathname,
+  Uri? wasmUri,
+  Uri? defaultWasmUri,
+}) {
+  final urls = <String>[];
+  final seen = <String>{};
+
+  void addUrl(String candidate) {
+    if (candidate.isNotEmpty && seen.add(candidate)) {
+      urls.add(candidate);
+    }
+  }
+
+  final parsedBase = Uri.tryParse(locationHref);
+  final hasResolvableBase =
+      parsedBase != null &&
+      (parsedBase.scheme == 'http' ||
+          parsedBase.scheme == 'https' ||
+          parsedBase.scheme == 'file') &&
+      parsedBase.hasAuthority;
+
+  final trimmedOrigin = locationOrigin.endsWith('/')
+      ? locationOrigin.substring(0, locationOrigin.length - 1)
+      : locationOrigin;
+  final parsedOrigin = Uri.tryParse(trimmedOrigin);
+  final hasValidOrigin =
+      trimmedOrigin.isNotEmpty &&
+      trimmedOrigin != 'null' &&
+      parsedOrigin != null &&
+      (parsedOrigin.scheme == 'http' || parsedOrigin.scheme == 'https') &&
+      parsedOrigin.hasAuthority;
+
+  void addCustomUri(Uri? uri) {
+    if (uri == null) {
+      return;
+    }
+    final raw = uri.toString();
+    if (raw.isEmpty) {
+      return;
+    }
+    if (uri.hasScheme) {
+      addUrl(raw);
+    } else if (hasResolvableBase) {
+      addUrl(parsedBase.resolveUri(uri).toString());
+    } else if (hasValidOrigin) {
+      addUrl(parsedOrigin.resolveUri(uri).toString());
+    } else {
+      addUrl(raw);
+    }
+  }
+
+  // 1. Explicit per-call wasmUri, then global defaultWebWasmUri.
+  addCustomUri(wasmUri);
+  addCustomUri(defaultWasmUri);
+
+  // 2. Local `dart test -p chrome` tokenized paths (`/<token>/test/...`).
+  if (hasValidOrigin) {
+    final testIdx = locationPathname.indexOf('/test/');
+    if (testIdx >= 0) {
+      final prefix = locationPathname.substring(0, testIdx);
+      addUrl('$trimmedOrigin$prefix/packages/slug_font/src/wasm/harfbuzz.wasm');
+    }
+  }
+
+  // 3. Local relative package and Flutter Web asset paths.
+  if (hasResolvableBase) {
+    for (final rel in const [
+      'packages/slug_font/src/wasm/harfbuzz.wasm',
+      '../packages/slug_font/src/wasm/harfbuzz.wasm',
+      'assets/packages/slug_font/src/wasm/harfbuzz.wasm',
+      'assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm',
+      'assets/packages/flutter_slug/harfbuzz/harfbuzz.wasm',
+      'assets/assets/wasm/harfbuzz.wasm',
+      'harfbuzz/harfbuzz.wasm',
+    ]) {
+      addUrl(parsedBase.resolve(rel).toString());
+    }
+  }
+
+  if (hasValidOrigin) {
+    addUrl('$trimmedOrigin/packages/slug_font/src/wasm/harfbuzz.wasm');
+    addUrl('$trimmedOrigin/assets/packages/slug_font/src/wasm/harfbuzz.wasm');
+    addUrl(
+      '$trimmedOrigin/assets/packages/flutter_slug/assets/wasm/harfbuzz.wasm',
+    );
+  }
+
+  // 4. Last-resort CORS-enabled CDN fallback (reached only after all local
+  // candidates fail so offline/self-hosted Flutter Web apps never hit the CDN).
+  addUrl(kDefaultWebWasmCdnFallbackUrl);
+
+  return urls;
+}
+
 /// Allocates the next monotonic `faceId` in `1..SlugGlyphKey.maxFaceId`.
 int allocateSlugFaceId() {
   if (_nextFaceId > SlugGlyphKey.maxFaceId) {
