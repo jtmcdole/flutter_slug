@@ -321,13 +321,19 @@ final class HudSlugDirector extends ChangeNotifier {
     required Offset center,
     required double rotYDeg,
     required double rotXDeg,
+    required double rotZDeg,
   }) {
     final px = center.dx - _headLook.dx * 12.0;
     final py = center.dy - _headLook.dy * 12.0;
-    final ry = (rotYDeg + _headLook.dx * 4.0) * (math.pi / 180.0);
-    final rx = (rotXDeg - _headLook.dy * 4.0) * (math.pi / 180.0);
+    // Physically accurate head-look: looking right (+dx) squares up the right
+    // panels (reducing +rotY toward 0) and turns left panels more obliquely;
+    // looking down (+dy) squares up the bottom dashboard panels.
+    final ry = (rotYDeg - _headLook.dx * 4.0) * (math.pi / 180.0);
+    final rx = (rotXDeg + _headLook.dy * 4.0) * (math.pi / 180.0);
+    final rz = rotZDeg * (math.pi / 180.0);
     final perspective = Matrix4.identity()..setEntry(3, 2, 0.0012);
     final local = Matrix4.identity()
+      ..rotateZ(rz)
       ..rotateY(ry)
       ..rotateX(rx)
       ..translateByDouble(
@@ -372,11 +378,17 @@ final class HudSlugDirector extends ChangeNotifier {
       required Offset center,
       required double rotY,
       required double rotX,
+      required double rotZ,
       required Color accent,
       required Object cacheKey,
     }) => SlugLayer(
       deformer: SlugDeformer.planar3D(
-        transform: _wingTransform(center: center, rotYDeg: rotY, rotXDeg: rotX),
+        transform: _wingTransform(
+          center: center,
+          rotYDeg: rotY,
+          rotXDeg: rotX,
+          rotZDeg: rotZ,
+        ),
         specularIntensity: 0.22,
       ),
       layout: layout,
@@ -395,8 +407,8 @@ final class HudSlugDirector extends ChangeNotifier {
         SlugLayer(
           deformer: SlugDeformer.curvedPanel(
             radius: 620.0,
-            arcRadians: 0.36 + _headLook.dx * 0.06,
-            verticalCurvature: 0.05 - _headLook.dy * 0.03,
+            arcRadians: 0.36 - _headLook.dx * 0.06,
+            verticalCurvature: 0.05 + _headLook.dy * 0.03,
             depthOffset: _headLook.dy * 10.0,
           ),
           layout: canopy,
@@ -413,8 +425,9 @@ final class HudSlugDirector extends ChangeNotifier {
         wing(
           layout: comms,
           center: Offset(marginX, topY),
-          rotY: 22.0,
-          rotX: 8.0,
+          rotY: -22.0,
+          rotX: 10.0,
+          rotZ: -3.0,
           accent: kEliteAmber,
           cacheKey: ('wing_comms', _commsGen),
         ),
@@ -422,8 +435,9 @@ final class HudSlugDirector extends ChangeNotifier {
         wing(
           layout: info,
           center: Offset(stage.width - marginX, topY),
-          rotY: -22.0,
-          rotX: 8.0,
+          rotY: 22.0,
+          rotX: 10.0,
+          rotZ: 3.0,
           accent: kEliteCyan,
           cacheKey: ('wing_info', _infoGen),
         ),
@@ -431,8 +445,9 @@ final class HudSlugDirector extends ChangeNotifier {
         wing(
           layout: target,
           center: Offset(marginX, botY),
-          rotY: 26.0,
-          rotX: -12.0,
+          rotY: -26.0,
+          rotX: -14.0,
+          rotZ: 2.0,
           accent: kEliteAmber,
           cacheKey: ('wing_target', _shipGen),
         ),
@@ -440,8 +455,9 @@ final class HudSlugDirector extends ChangeNotifier {
         wing(
           layout: sys,
           center: Offset(stage.width - marginX, botY),
-          rotY: -26.0,
-          rotX: -12.0,
+          rotY: 26.0,
+          rotX: -14.0,
+          rotZ: -2.0,
           accent: kEliteCyan,
           cacheKey: ('wing_sys', _shipGen),
         ),

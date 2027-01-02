@@ -10,8 +10,27 @@ import 'package:flutter_slug/flutter_slug.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:slug_font/slug_font.dart';
 import 'package:slug_test_fonts/slug_test_fonts.dart';
+import 'package:vector_math/vector_math_64.dart' show Vector4;
 import 'package:visor_hud/main.dart';
 import 'package:visor_hud/src/hud_director.dart';
+
+({Offset tl, Offset tr, Offset br, Offset bl}) _projectSheetCorners(
+  SlugLayer layer,
+) {
+  final m = (layer.deformer as SlugPlanar3DDeformer).transform;
+  final r = layer.sheetRect!;
+  Offset proj(double x, double y) {
+    final v = m.transform(Vector4(x, y, 0.0, 1.0));
+    return Offset(v.x / v.w, v.y / v.w);
+  }
+
+  return (
+    tl: proj(r.left, r.top),
+    tr: proj(r.right, r.top),
+    br: proj(r.right, r.bottom),
+    bl: proj(r.left, r.bottom),
+  );
+}
 
 void main() {
   testWidgets(
@@ -99,6 +118,57 @@ void main() {
       for (final layer in cockpitLayers) {
         expect(layer.layout!.glyphs.every((g) => g.glyphId != 0), isTrue);
       }
+
+      // Verify concave pilot-facing geometry for all 4 wing panels:
+      // - Outer vertical edge is taller/closer than inner vertical edge.
+      // - Top overhead canopy panels are wider/closer along their top edge.
+      // - Bottom dashboard panels are wider/closer along their bottom edge.
+      final topLeft = _projectSheetCorners(cockpitLayers[1]);
+      final topRight = _projectSheetCorners(cockpitLayers[2]);
+      final botLeft = _projectSheetCorners(cockpitLayers[3]);
+      final botRight = _projectSheetCorners(cockpitLayers[4]);
+
+      expect(
+        topLeft.bl.dy - topLeft.tl.dy,
+        greaterThan(topLeft.br.dy - topLeft.tr.dy),
+        reason: 'Top-Left COMMS outer-left edge must be taller than inner edge',
+      );
+      expect(
+        topLeft.tr.dx - topLeft.tl.dx,
+        greaterThan(topLeft.br.dx - topLeft.bl.dx),
+        reason: 'Top-Left COMMS overhead top edge must be wider than bottom',
+      );
+      expect(
+        topRight.br.dy - topRight.tr.dy,
+        greaterThan(topRight.bl.dy - topRight.tl.dy),
+        reason:
+            'Top-Right INFO outer-right edge must be taller than inner edge',
+      );
+      expect(
+        topRight.tr.dx - topRight.tl.dx,
+        greaterThan(topRight.br.dx - topRight.bl.dx),
+        reason: 'Top-Right INFO overhead top edge must be wider than bottom',
+      );
+      expect(
+        botLeft.bl.dy - botLeft.tl.dy,
+        greaterThan(botLeft.br.dy - botLeft.tr.dy),
+        reason: 'Bottom-Left TARGET outer-left edge must be taller than inner',
+      );
+      expect(
+        botLeft.br.dx - botLeft.bl.dx,
+        greaterThan(botLeft.tr.dx - botLeft.tl.dx),
+        reason: 'Bottom-Left TARGET console bottom edge must be wider than top',
+      );
+      expect(
+        botRight.br.dy - botRight.tr.dy,
+        greaterThan(botRight.bl.dy - botRight.tl.dy),
+        reason: 'Bottom-Right SYS outer-right edge must be taller than inner',
+      );
+      expect(
+        botRight.br.dx - botRight.bl.dx,
+        greaterThan(botRight.tr.dx - botRight.tl.dx),
+        reason: 'Bottom-Right SYS console bottom edge must be wider than top',
+      );
 
       combatDamageEvent.post(
         bus,
